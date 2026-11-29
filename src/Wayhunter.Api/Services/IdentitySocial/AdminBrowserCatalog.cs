@@ -18,6 +18,7 @@ internal sealed class AdminBrowserCatalog(WayhunterSharedDbContext db, IConfigur
     internal const string Stock = "vouchers.stock.read";
     internal const string Campaigns = "campaigns.read";
     internal const string Sponsors = "sponsors.read";
+    internal const string DashboardOverview = "dashboard.overview.read";
 
     private IQueryable<AdminBrowserReadGrant> Active(string actor, DateTimeOffset now) =>
         db.Set<AdminBrowserReadGrant>().Where(x => x.UserId == actor && x.GrantedAtUtc <= now &&
@@ -31,7 +32,8 @@ internal sealed class AdminBrowserCatalog(WayhunterSharedDbContext db, IConfigur
                     Active(actor, now).Any(offer => offer.Permission == Stock && offer.ResourceType == "voucherOffer" &&
                         offer.ResourceId != Guid.Empty) ||
                 x.Permission == Campaigns && x.ResourceType == "campaign" && x.ResourceId != Guid.Empty ||
-                x.Permission == Sponsors && x.ResourceType == "sponsor" && x.ResourceId != Guid.Empty)
+                x.Permission == Sponsors && x.ResourceType == "sponsor" && x.ResourceId != Guid.Empty ||
+                x.Permission == DashboardOverview && x.ResourceType == "module" && x.ResourceId == Guid.Empty)
             .Select(x => x.Permission).Distinct().ToArrayAsync(ct);
 
     internal async Task<IResult> ReadAsync(
