@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.Mail;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -8,6 +9,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Wayhunter.Api.Controllers.Mobile.IdentitySocial;
 using Wayhunter.Api.Contracts;
 using Wayhunter.Api.Contracts.Responses;
@@ -73,6 +75,33 @@ public sealed class IdentityAuthenticationFlowHttpTests
             cancellationToken.ThrowIfCancellationRequested();
             LatestToken = resetToken;
             return Task.FromResult(true);
+        }
+    }
+
+    private sealed class FakeGmailSmtpTransport : IGmailSmtpTransport
+    {
+        public bool Fail { get; set; }
+        public int Calls { get; private set; }
+        public List<string> SentBodies { get; } = [];
+
+        public Task SendAsync(MailMessage message, string username, string appPassword,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Calls++;
+            if (Fail) throw new SmtpException(SmtpStatusCode.GeneralFailure, "test-only SMTP rejection");
+            SentBodies.Add(message.Body);
+            return Task.CompletedTask;
+        }
+
+        public string LatestCode
+        {
+            get
+            {
+                var match = Regex.Match(SentBodies[^1], @"verification code is: (\d{6})");
+                Assert.True(match.Success);
+                return match.Groups[1].Value;
+            }
         }
     }
 
@@ -178,6 +207,63 @@ public sealed class IdentityAuthenticationFlowHttpTests
         var reusedToken = await client.GetAsync("/" + IdentityApiContract.MyProfileRoute);
         Assert.Equal(HttpStatusCode.Unauthorized, reusedToken.StatusCode);
         await AssertApiErrorAsync(reusedToken, "authentication_required");
+    }
+
+    [Fact]
+    public async Task GmailSmtpRegisterVerifyLogin_UsesFakeSmtpTransport()
+    {
+        var smtp = new FakeGmailSmtpTransport();
+        await using var app = await CreateServerAsync(null, smtpTransport: smtp);
+        using var client = app.GetTestClient();
+        var email = $"gmail-flow-{Guid.NewGuid():N}@example.test";
+
+        using var register = await client.PostAsJsonAsync(
+            "/" + IdentityApiContract.RegisterRoute,
+            new IdentityRegisterRequest("Gmail Flow", email, "A-strong-test-password", "A-strong-test-password"));
+        Assert.Equal(HttpStatusCode.Created, register.StatusCode);
+        Assert.Equal(1, smtp.Calls);
+        Assert.Single(smtp.SentBodies);
+
+        using var verify = await client.PostAsJsonAsync(
+            "/" + IdentityApiContract.VerifyOtpRoute,
+            new IdentityOtpRequest(email, smtp.LatestCode));
+        Assert.Equal(HttpStatusCode.NoContent, verify.StatusCode);
+
+        using var login = await client.PostAsJsonAsync(
+            "/" + IdentityApiContract.LoginRoute,
+            new IdentitySignInRequest(email, "A-strong-test-password"));
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        Assert.NotNull(await login.Content.ReadFromJsonAsync<IdentitySignInResult>());
+    }
+
+    [Fact]
+    public async Task GmailSmtpFailure_LeavesPendingAccountRecoverableByResend()
+    {
+        var smtp = new FakeGmailSmtpTransport { Fail = true };
+        await using var app = await CreateServerAsync(null, smtpTransport: smtp);
+        using var client = app.GetTestClient();
+        var email = $"gmail-retry-{Guid.NewGuid():N}@example.test";
+
+        using var register = await client.PostAsJsonAsync(
+            "/" + IdentityApiContract.RegisterRoute,
+            new IdentityRegisterRequest("Gmail Retry", email, "A-strong-test-password", "A-strong-test-password"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, register.StatusCode);
+        Assert.Equal(1, smtp.Calls);
+
+        smtp.Fail = false;
+        using var resend = await client.PostAsJsonAsync(
+            "/" + IdentityApiContract.ResendOtpRoute,
+            new IdentityOtpResendRequest(email));
+        Assert.Equal(HttpStatusCode.Accepted, resend.StatusCode);
+        Assert.Equal(2, smtp.Calls);
+        using var verify = await client.PostAsJsonAsync(
+            "/" + IdentityApiContract.VerifyOtpRoute,
+            new IdentityOtpRequest(email, smtp.LatestCode));
+        Assert.Equal(HttpStatusCode.NoContent, verify.StatusCode);
+        using var login = await client.PostAsJsonAsync(
+            "/" + IdentityApiContract.LoginRoute,
+            new IdentitySignInRequest(email, "A-strong-test-password"));
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
     }
 
     [Fact]
@@ -372,18 +458,28 @@ public sealed class IdentityAuthenticationFlowHttpTests
     }
 
     private static async Task<WebApplication> CreateServerAsync(
-        TestEmailSender emailSender,
+        TestEmailSender? emailSender,
         ManualTimeProvider? clock = null,
-        TestPasswordResetEmailSender? resetSender = null)
+        TestPasswordResetEmailSender? resetSender = null,
+        FakeGmailSmtpTransport? smtpTransport = null)
     {
         var builder = WebApplication.CreateBuilder(
             new WebApplicationOptions { EnvironmentName = "Development" });
+        builder.Logging.ClearProviders();
         builder.WebHost.UseTestServer();
         builder.Configuration["Identity:SessionLifetimeMinutes"] = "60";
         builder.Configuration["Identity:PasswordResetLifetimeMinutes"] = "30";
         builder.Configuration["Authentication:Jwt:Issuer"] = "m1-flow-test";
         builder.Configuration["Authentication:Jwt:Audience"] = "mobile-test";
         builder.Configuration["Authentication:Jwt:SigningSecret"] = SigningSecret;
+        if (smtpTransport is not null)
+        {
+            builder.Configuration["Identity:Email:Provider"] = "GmailSmtp";
+            builder.Configuration["Identity:Email:SenderAddress"] = "sender@example.test";
+            builder.Configuration["Identity:Email:GmailSmtp:Username"] = "sender@example.test";
+            builder.Configuration["Identity:Email:GmailSmtp:AppPassword"] = "test only app password";
+            builder.Services.AddSingleton<IGmailSmtpTransport>(smtpTransport);
+        }
 
         var databaseName = Guid.NewGuid().ToString("N");
         builder.Services.AddDbContext<WayhunterSharedDbContext>(options =>
@@ -393,8 +489,11 @@ public sealed class IdentityAuthenticationFlowHttpTests
         builder.Services.AddWayhunterSessionAuthentication(builder.Configuration);
         builder.Services.AddControllers()
             .AddApplicationPart(typeof(IdentityAuthenticationController).Assembly);
-        builder.Services.RemoveAll<IIdentityOtpEmailSender>();
-        builder.Services.AddSingleton<IIdentityOtpEmailSender>(emailSender);
+        if (emailSender is not null)
+        {
+            builder.Services.RemoveAll<IIdentityOtpEmailSender>();
+            builder.Services.AddSingleton<IIdentityOtpEmailSender>(emailSender);
+        }
         builder.Services.RemoveAll<IPasswordResetEmailSender>();
         builder.Services.AddSingleton<IPasswordResetEmailSender>(
             resetSender ?? new TestPasswordResetEmailSender());
