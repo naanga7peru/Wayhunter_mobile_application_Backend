@@ -23,6 +23,69 @@ public sealed class M3HazardSqlFactAttribute : FactAttribute
 public sealed class M3HazardSqlPersistenceTests
 {
     [M3HazardSqlFact]
+    public async Task HazardAdminReadsPageFilterAndRetainReviewAuditInSql()
+    {
+        var catalog = M3LocalDbProfile.GetAuthorizedDisposableCatalog();
+        var connection = M3LocalDbProfile.Validate(
+            Environment.GetEnvironmentVariable("WAYHUNTER_M3_TEST_SQL_CONNECTION"), catalog).ConnectionString;
+        var options = new DbContextOptionsBuilder<WayhunterSharedDbContext>()
+            .UseSqlServer(connection).Options;
+        var now = DateTimeOffset.UtcNow;
+        var reporter = UserAccount.RegisterPending("ADM-08 SQL hazard reporter",
+            $"adm08-reporter-{Guid.NewGuid():N}@example.invalid", "test-only-password-hash", now.AddMinutes(-2));
+        reporter.ActivateAfterVerifiedOtp(now.AddMinutes(-1));
+        var reviewer = UserAccount.RegisterPending("ADM-08 SQL hazard reviewer",
+            $"adm08-reviewer-{Guid.NewGuid():N}@example.invalid", "test-only-password-hash", now.AddMinutes(-2));
+        reviewer.ActivateAfterVerifiedOtp(now.AddMinutes(-1));
+        var olderId = Guid.NewGuid();
+        var newerId = Guid.NewGuid();
+        try
+        {
+            await using (var seed = new WayhunterSharedDbContext(options))
+            {
+                seed.Users.AddRange(reporter, reviewer);
+                seed.HazardReports.AddRange(
+                    HazardReport.ReportWithEvidence(olderId, reporter.UserId, now.AddMinutes(-2), now.AddMinutes(-3),
+                        6.9271, 79.8612, "ADM-08 older SQL hazard", "adm08-private-older"),
+                    HazardReport.ReportWithEvidence(newerId, reporter.UserId, now.AddMinutes(-1), now.AddMinutes(-2),
+                        6.9272, 79.8613, "ADM-08 newer SQL hazard", "adm08-private-newer"));
+                await seed.SaveChangesAsync();
+            }
+
+            await using (var read = new WayhunterSharedDbContext(options))
+            {
+                var repository = new EfHazardReportRepository(read);
+                var firstPage = await repository.GetAdminPageAsync(0, 1);
+                Assert.Equal(2, firstPage.TotalCount);
+                Assert.Equal(newerId, Assert.Single(firstPage.Items).Id);
+                Assert.Equal(2, (await repository.GetAdminPageAsync(0, 10, HazardStatus.Reported)).TotalCount);
+
+                var hazard = await repository.GetByIdAsync(newerId);
+                Assert.NotNull(hazard);
+                hazard.Verify(reviewer.UserId, now);
+                await repository.UpdateAsync(hazard);
+            }
+
+            await using (var auditRead = new WayhunterSharedDbContext(options))
+            {
+                var repository = new EfHazardReportRepository(auditRead);
+                var verified = await repository.GetAdminByIdAsync(newerId);
+                Assert.NotNull(verified);
+                Assert.Equal(HazardStatus.Verified, verified.Status);
+                Assert.Equal(reviewer.UserId, verified.VerifiedByUserId);
+                Assert.Equal(now, verified.VerifiedAtUtc);
+                Assert.Equal(1, (await repository.GetAdminPageAsync(0, 10, HazardStatus.Verified)).TotalCount);
+            }
+        }
+        finally
+        {
+            await using var cleanup = new WayhunterSharedDbContext(options);
+            await cleanup.HazardReports.Where(x => x.Id == olderId || x.Id == newerId).ExecuteDeleteAsync();
+            await cleanup.Users.Where(x => x.UserId == reporter.UserId || x.UserId == reviewer.UserId).ExecuteDeleteAsync();
+        }
+    }
+
+    [M3HazardSqlFact]
     public async Task TripMemorySqlStore_EnforcesOwnerAndRetainsTombstone()
     {
         var catalog = M3LocalDbProfile.GetAuthorizedDisposableCatalog();

@@ -19,6 +19,32 @@ public sealed class InMemoryHazardReportRepository
     private readonly Dictionary<Guid, HazardReport>
         _hazards = new();
 
+    public Task<HazardReportPage> GetAdminPageAsync(
+        int offset,
+        int pageSize,
+        HazardStatus? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (offset < 0 || pageSize < 1)
+            throw new ArgumentOutOfRangeException(nameof(offset));
+
+        lock (_sync)
+        {
+            var query = _hazards.Values.AsEnumerable();
+            if (status.HasValue)
+                query = query.Where(x => x.Status == status.Value);
+            var ordered = query.OrderByDescending(x => x.ReportedAtUtc)
+                .ThenBy(x => x.Id).ToArray();
+            return Task.FromResult(new HazardReportPage(
+                ordered.Skip(offset).Take(pageSize).ToArray(), ordered.Length));
+        }
+    }
+
+    public Task<HazardReport?> GetAdminByIdAsync(
+        Guid hazardId,
+        CancellationToken cancellationToken = default) => GetByIdAsync(hazardId, cancellationToken);
+
     public Task AddAsync(
         HazardReport hazard,
         CancellationToken cancellationToken = default)
