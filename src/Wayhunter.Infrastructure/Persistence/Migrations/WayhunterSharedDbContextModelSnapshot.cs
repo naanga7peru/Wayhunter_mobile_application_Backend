@@ -852,6 +852,94 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.CoinsWallet.AdminMerchantRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("CreatedByAdminUserId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("UpdatedByAdminUserId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("VerificationReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTimeOffset?>("VerifiedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("VerifiedByAdminUserId")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AdminMerchants", (string)null);
+                });
+
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.CoinsWallet.AdminMerchantVoucherOfferRow", b =>
+                {
+                    b.Property<Guid>("OfferId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("CreatedByAdminUserId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<Guid>("MerchantId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("VerificationReason")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTimeOffset?>("VerifiedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("VerifiedByAdminUserId")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.HasKey("OfferId");
+
+                    b.HasIndex("MerchantId");
+
+                    b.ToTable("AdminMerchantVoucherOffers", (string)null);
+                });
+
             modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.CoinsWallet.CoinLedgerEntryRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -3208,6 +3296,23 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired()
                         .HasConstraintName("FK_TripSafety_TripMembers_Trips_TripPlanId");
+                });
+
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.CoinsWallet.AdminMerchantVoucherOfferRow", b =>
+                {
+                    b.HasOne("Wayhunter.Infrastructure.Persistence.Models.CoinsWallet.AdminMerchantRow", null)
+                        .WithMany()
+                        .HasForeignKey("MerchantId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("Wayhunter.Infrastructure.Persistence.Models.CoinsWallet.SampleVoucherOfferRow", "Offer")
+                        .WithOne()
+                        .HasForeignKey("Wayhunter.Infrastructure.Persistence.Models.CoinsWallet.AdminMerchantVoucherOfferRow", "OfferId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("Offer");
                 });
 
             modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.CoinsWallet.CoinLedgerEntryRow", b =>

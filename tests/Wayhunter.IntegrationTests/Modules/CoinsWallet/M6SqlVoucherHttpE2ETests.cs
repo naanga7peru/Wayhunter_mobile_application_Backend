@@ -136,6 +136,10 @@ public sealed class M6SqlVoucherHttpE2ETests
         Assert.Equal(offerId, offerDto.OfferId);
         Assert.Equal(1, offerDto.AvailableStock);
 
+        await AssertAdminStockAsync(adminClient, offerId, 1);
+        using var forbiddenStock = await ownerClient.GetAsync("/api/admin/coins-wallet/vouchers/stock");
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenStock.StatusCode);
+
         var competingRequestId = Guid.NewGuid();
         var competingRequests = await Task.WhenAll(
             ownerClient.PostAsJsonAsync("/api/mobile/coins-wallet/vouchers/requests", new CreateSampleVoucherRequest(requestId, offerId)),
@@ -200,6 +204,29 @@ public sealed class M6SqlVoucherHttpE2ETests
         Assert.Equal(200, persistedWallet.PostedCoins - persistedWallet.ReservedCoins);
         Assert.Equal(1, await verify.CoinLedgerEntries.CountAsync(x => x.WalletId == walletId && x.SourceRecordId == $"voucher-debit:{acceptedRequestId:D}"));
         Assert.Equal(1, await verify.SampleVoucherIssuances.CountAsync(x => x.RequestId == acceptedRequestId));
+        await AssertAdminStockAsync(adminClient, offerId, 0);
+    }
+
+    private static async Task AssertAdminStockAsync(HttpClient admin, Guid offerId, int expectedStock)
+    {
+        const int pageSize = 100;
+        var page = 1;
+        while (true)
+        {
+            using var response = await admin.GetAsync($"/api/admin/coins-wallet/vouchers/stock?page={page}&pageSize={pageSize}");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var stock = await response.Content.ReadFromJsonAsync<AdminVoucherStockPage>();
+            Assert.NotNull(stock);
+            var offer = stock.Items.SingleOrDefault(item => item.OfferId == offerId);
+            if (offer is not null)
+            {
+                Assert.Equal(expectedStock, offer.AvailableStock);
+                return;
+            }
+
+            Assert.True((long)page * pageSize < stock.TotalCount, "The new offer was missing from Admin stock.");
+            page++;
+        }
     }
 
     private static UserAccount CreateVerifiedUser(string name, DateTimeOffset now)

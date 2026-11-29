@@ -135,6 +135,13 @@ public static class CoinsWalletServiceCollectionExtensions
             ISampleVoucherAdminStore,
             SqlSampleVoucherAdminStore>();
 
+        services.TryAddScoped<IAdminVoucherStockReader, SqlAdminVoucherStockReader>();
+
+        if (configuration.GetValue<bool>("CoinsWallet:EnableAdminMerchantManagement"))
+        {
+            services.TryAddScoped<IAdminMerchantStore, SqlAdminMerchantStore>();
+        }
+
         services.TryAddScoped<
             ICoinAdministrationStore,
             SqlCoinAdministrationStore>();

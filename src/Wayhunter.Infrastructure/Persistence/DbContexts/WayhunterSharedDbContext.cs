@@ -238,6 +238,9 @@ public sealed class WayhunterSharedDbContext : DbContext
     public DbSet<SampleVoucherOfferRow> SampleVoucherOffers
         => Set<SampleVoucherOfferRow>();
 
+    public DbSet<AdminMerchantRow> AdminMerchants => Set<AdminMerchantRow>();
+    public DbSet<AdminMerchantVoucherOfferRow> AdminMerchantVoucherOffers => Set<AdminMerchantVoucherOfferRow>();
+
     public DbSet<SampleVoucherRedemptionRequestRow>
         SampleVoucherRedemptionRequests
         => Set<SampleVoucherRedemptionRequestRow>();
@@ -452,6 +455,9 @@ public sealed class WayhunterSharedDbContext : DbContext
 
         modelBuilder.ApplyConfiguration(
             new SampleVoucherOfferRowConfiguration());
+
+        modelBuilder.ApplyConfiguration(new AdminMerchantRowConfiguration());
+        modelBuilder.ApplyConfiguration(new AdminMerchantVoucherOfferRowConfiguration());
 
         modelBuilder.ApplyConfiguration(
             new SampleVoucherRedemptionRequestRowConfiguration());
