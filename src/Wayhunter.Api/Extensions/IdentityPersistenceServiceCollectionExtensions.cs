@@ -42,12 +42,21 @@ public static class IdentityPersistenceServiceCollectionExtensions
             CryptographicIdentityOtpCodeGenerator>();
         services.TryAddSingleton(_ => new IdentityOtpVerifier(
             configuration["Authentication:Jwt:SigningSecret"] ?? string.Empty));
-        services.AddHttpClient<ResendIdentityOtpEmailSender>();
         services.AddHttpClient<ResendPasswordResetEmailSender>();
         services.TryAddScoped<IPasswordResetEmailSender>(sp =>
             sp.GetRequiredService<ResendPasswordResetEmailSender>());
-        services.TryAddScoped<IIdentityOtpEmailSender>(sp =>
-            sp.GetRequiredService<ResendIdentityOtpEmailSender>());
+        if (string.Equals(configuration["Identity:Email:Provider"], "GmailSmtp", StringComparison.OrdinalIgnoreCase))
+        {
+            services.TryAddSingleton<IGmailSmtpTransport, GmailSmtpTransport>();
+            services.TryAddSingleton<GmailSmtpSender>();
+            services.TryAddScoped<IIdentityOtpEmailSender, GmailSmtpIdentityOtpEmailSender>();
+        }
+        else
+        {
+            services.AddHttpClient<ResendIdentityOtpEmailSender>();
+            services.TryAddScoped<IIdentityOtpEmailSender>(sp =>
+                sp.GetRequiredService<ResendIdentityOtpEmailSender>());
+        }
 
         services.TryAddScoped<
             IAuthenticatedSessionReader,

@@ -150,4 +150,31 @@ public sealed class IdentityPersistenceRegistrationTests
             secondScope.ServiceProvider
                 .GetRequiredService<ITrustedIdentityAccountReader>());
     }
+
+    [Theory]
+    [InlineData(null, typeof(ResendIdentityOtpEmailSender))]
+    [InlineData("Resend", typeof(ResendIdentityOtpEmailSender))]
+    [InlineData("GmailSmtp", typeof(GmailSmtpIdentityOtpEmailSender))]
+    public void RegistrationOtpProvider_IsOptIn_AndPasswordResetRemainsResend(
+        string? emailProvider, Type otpSenderType)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:WayhunterSharedDb"] =
+                    "Server=localhost;Database=WayhunterIdentityTest;Trusted_Connection=True;TrustServerCertificate=True",
+                ["Identity:Email:Provider"] = emailProvider
+            }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(configuration);
+        services.AddWayhunterIdentityPersistence(configuration);
+
+        using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        Assert.IsType(otpSenderType,
+            scope.ServiceProvider.GetRequiredService<IIdentityOtpEmailSender>());
+        Assert.IsType<ResendPasswordResetEmailSender>(
+            scope.ServiceProvider.GetRequiredService<IPasswordResetEmailSender>());
+    }
 }
