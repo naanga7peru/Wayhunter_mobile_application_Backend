@@ -4,8 +4,8 @@
 
 | Method and route | Result | Permission |
 |---|---|---|
-| `GET /api/admin/hazards?page=1&pageSize=20&status=Reported` | `{ items, page, pageSize, totalCount }`; stable order is newest `reportedAtUtc` first, then `hazardId` ascending. `status` is optional. `pageSize` is 1–100. | Authenticated active session with server-resolved Admin role. |
-| `GET /api/admin/hazards/{hazardId}` | One hazard review DTO; 404 if absent. | Authenticated active session with server-resolved Admin role. |
+| `GET /api/admin/hazards?page=1&pageSize=20&status=Reported` | `{ items, page, pageSize, totalCount }`; stable order is newest `reportedAtUtc` first, then `hazardId` ascending. `status` is optional. `pageSize` is 1–100. Returns 503 after authorization when `TripSafety:EnableSqlPersistence` is false or missing. | Authenticated active session with server-resolved Admin role. |
+| `GET /api/admin/hazards/{hazardId}` | One hazard review DTO; 404 if absent. Returns 503 after authorization when `TripSafety:EnableSqlPersistence` is false or missing. | Authenticated active session with server-resolved Admin role. |
 | `POST /api/admin/hazards/{hazardId}/verify` | Existing Verify workflow; reviewer and verification timestamp are retained. | Existing trusted Admin role authorization. |
 | `POST /api/admin/hazards/{hazardId}/resolve` | Existing Resolve workflow; request is `{ "reason": "..." }`; reviewer, reason, and resolution timestamp are retained. | Existing trusted Admin role authorization. |
 

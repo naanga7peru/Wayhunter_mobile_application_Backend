@@ -51,6 +51,38 @@ public sealed class Adm08AdminHazardsHttpTests
         Assert.Equal(expected, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("/api/admin/hazards", "false")]
+    [InlineData("/api/admin/hazards/{id}", "false")]
+    [InlineData("/api/admin/hazards", null)]
+    [InlineData("/api/admin/hazards/{id}", null)]
+    public async Task AdminHazardReadsReturn503WhenSqlPersistenceIsNotEnabled(string route, string? sqlPersistenceFlag)
+    {
+        await using var fixture = await Fixture.CreateAsync(sqlPersistenceFlag);
+        using var client = fixture.Client("admin");
+        if (route.Contains("{id}", StringComparison.Ordinal))
+            route = route.Replace("{id}", Guid.NewGuid().ToString("D"), StringComparison.Ordinal);
+
+        using var response = await client.GetAsync(route);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task SqlPersistenceGateDoesNotChangeAnonymousOrNonAdminResponses()
+    {
+        await using var fixture = await Fixture.CreateAsync("false");
+        using var anonymous = fixture.Client("anonymous");
+        using var user = fixture.Client("user");
+        foreach (var route in new[] { "/api/admin/hazards", $"/api/admin/hazards/{Guid.NewGuid():D}" })
+        {
+            using var anonymousResponse = await anonymous.GetAsync(route);
+            using var userResponse = await user.GetAsync(route);
+            Assert.Equal(HttpStatusCode.Unauthorized, anonymousResponse.StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, userResponse.StatusCode);
+        }
+    }
+
     [Fact]
     public async Task AdminListAndDetailArePagedAndNeverExposeEvidenceStorageReference()
     {
@@ -166,7 +198,7 @@ public sealed class Adm08AdminHazardsHttpTests
             Members = members;
         }
 
-        public static async Task<Fixture> CreateAsync()
+        public static async Task<Fixture> CreateAsync(string? sqlPersistenceFlag = "true")
         {
             var now = DateTimeOffset.UtcNow;
             var admin = CreateAccount("Admin", now);
@@ -186,6 +218,8 @@ public sealed class Adm08AdminHazardsHttpTests
             builder.Configuration["Authentication:Jwt:Issuer"] = "adm08-tests";
             builder.Configuration["Authentication:Jwt:Audience"] = "adm08-tests";
             builder.Configuration["Authentication:Jwt:SigningSecret"] = "adm08-only-test-signing-key-with-more-than-32-bytes";
+            if (sqlPersistenceFlag is not null)
+                builder.Configuration["TripSafety:EnableSqlPersistence"] = sqlPersistenceFlag;
             builder.Services.AddControllers()
                 .AddApplicationPart(typeof(AdminHazardsController).Assembly)
                 .AddApplicationPart(typeof(TripHazardsController).Assembly);

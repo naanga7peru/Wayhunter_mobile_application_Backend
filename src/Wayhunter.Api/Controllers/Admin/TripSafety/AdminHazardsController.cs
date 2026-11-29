@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using Wayhunter.Api.Contracts;
 using Wayhunter.Api.Extensions;
 using Wayhunter.Application.Modules.TripSafety.Interfaces;
@@ -55,7 +56,9 @@ public sealed record AdminHazardPageDto(
 [Authorize(Policy = AdminSafetyServiceCollectionExtensions.Policy)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Route("api/admin/hazards")]
-public sealed class AdminHazardsController(IHazardReportRepository hazards) : ControllerBase
+public sealed class AdminHazardsController(
+    IHazardReportRepository hazards,
+    IConfiguration configuration) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> List(
@@ -66,6 +69,8 @@ public sealed class AdminHazardsController(IHazardReportRepository hazards) : Co
     {
         if (!TrustedIdentityAccessContract.TryResolveUserId(User, out _))
             return Unauthorized();
+        if (!configuration.GetValue<bool>("TripSafety:EnableSqlPersistence"))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (page < 1 || pageSize is < 1 or > 100 || (long)(page - 1) * pageSize > int.MaxValue ||
             status.HasValue && !Enum.IsDefined(status.Value))
             return BadRequest(new { message = "Page must be positive and pageSize must be between 1 and 100." });
@@ -86,6 +91,8 @@ public sealed class AdminHazardsController(IHazardReportRepository hazards) : Co
     {
         if (!TrustedIdentityAccessContract.TryResolveUserId(User, out _))
             return Unauthorized();
+        if (!configuration.GetValue<bool>("TripSafety:EnableSqlPersistence"))
+            return StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (hazardId == Guid.Empty)
             return NotFound();
 
