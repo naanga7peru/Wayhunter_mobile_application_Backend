@@ -1,3 +1,4 @@
+using Wayhunter.Api.Authorization;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
@@ -61,6 +62,7 @@ public sealed class AdminHazardsController(
     IConfiguration configuration) : ControllerBase
 {
     [HttpGet]
+    [AdminBrowserReadAttribute(AdminBrowserRead.Hazards)]
     public async Task<IActionResult> List(
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 20,
@@ -85,6 +87,7 @@ public sealed class AdminHazardsController(
     }
 
     [HttpGet("{hazardId:guid}")]
+    [AdminBrowserReadAttribute(AdminBrowserRead.Hazard)]
     public async Task<IActionResult> Read(
         Guid hazardId,
         CancellationToken cancellationToken)

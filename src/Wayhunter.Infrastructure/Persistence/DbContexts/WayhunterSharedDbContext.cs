@@ -270,6 +270,7 @@ public sealed class WayhunterSharedDbContext : DbContext
         ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        AdminBrowserReadConfiguration.Configure(modelBuilder);
         modelBuilder.ApplyConfiguration(new CampaignConfiguration());
         CampaignConfiguration.ConfigureSupportingTables(modelBuilder);
 

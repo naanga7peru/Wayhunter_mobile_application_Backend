@@ -16,6 +16,7 @@ public sealed class AdminMerchantsController(TimeProvider clock, IAdminMerchantS
     : ControllerBase
 {
     [HttpGet]
+    [AdminBrowserReadAttribute(AdminBrowserRead.Merchants)]
     [ProducesResponseType<AdminMerchantPage<AdminMerchantDto>>(StatusCodes.Status200OK)]
     public Task<IActionResult> List([FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default) =>
         Execute((source, _) =>
@@ -41,6 +42,7 @@ public sealed class AdminMerchantsController(TimeProvider clock, IAdminMerchantS
         Execute((source, actor) => source.VerifyAsync(merchantId, request.Reason.Trim(), actor, clock.GetUtcNow(), ct));
 
     [HttpGet("{merchantId:guid}/offers")]
+    [AdminBrowserReadAttribute(AdminBrowserRead.MerchantOffers)]
     [ProducesResponseType<AdminMerchantPage<AdminMerchantOfferDto>>(StatusCodes.Status200OK)]
     public Task<IActionResult> ListOffers(Guid merchantId,
         [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default) =>

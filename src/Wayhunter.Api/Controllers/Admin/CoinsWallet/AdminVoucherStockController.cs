@@ -15,6 +15,7 @@ public sealed class AdminVoucherStockController(TimeProvider clock, IAdminVouche
     : ControllerBase
 {
     [HttpGet]
+    [AdminBrowserReadAttribute(AdminBrowserRead.VoucherStock)]
     [ProducesResponseType<AdminVoucherStockPage>(StatusCodes.Status200OK)]
     [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]

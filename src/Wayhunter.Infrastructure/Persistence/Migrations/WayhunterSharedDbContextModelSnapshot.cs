@@ -2411,6 +2411,62 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.IdentitySocial.AdminBrowserReadGrant", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("Permission")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<string>("ResourceType")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<Guid>("ResourceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("ExpiresAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("GrantedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("RevokedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("UserId", "Permission", "ResourceType", "ResourceId");
+
+                    b.ToTable("AdminBrowserReadGrants", "dbo");
+                });
+
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.IdentitySocial.AdminBrowserVoucherStockRead", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("OfferId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("ReadAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OfferId", "ReadAtUtc");
+
+                    b.ToTable("AdminBrowserVoucherStockReads", "dbo");
+                });
+
             modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.IdentitySocial.UserRoleAssignmentRow", b =>
                 {
                     b.Property<Guid>("AssignmentId")
@@ -3797,6 +3853,15 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired()
                         .HasConstraintName("FK_Hunter_RequestIdempotency_Users");
+                });
+
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.IdentitySocial.AdminBrowserReadGrant", b =>
+                {
+                    b.HasOne("Wayhunter.Domain.Modules.IdentitySocial.Entities.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.IdentitySocial.UserRoleAssignmentRow", b =>
