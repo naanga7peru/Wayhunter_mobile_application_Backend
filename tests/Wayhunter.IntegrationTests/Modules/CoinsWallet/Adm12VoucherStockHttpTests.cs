@@ -9,6 +9,7 @@ using Wayhunter.Api.Authorization;
 using Wayhunter.Api.Controllers.Admin.CoinsWallet;
 using Wayhunter.Api.Extensions;
 using Wayhunter.Api.Services.IdentitySocial;
+using Wayhunter.Application.Modules.CoinsWallet.Commands;
 using Wayhunter.Application.Modules.CoinsWallet.Dtos;
 using Wayhunter.Application.Modules.CoinsWallet.Interfaces;
 using Wayhunter.Domain.Modules.IdentitySocial.Entities;
@@ -22,6 +23,94 @@ namespace Wayhunter.IntegrationTests.Modules.CoinsWallet;
 public sealed class Adm12VoucherStockHttpTests
 {
     private const string Route = "/api/admin/coins-wallet/vouchers/stock";
+    private const string Merchants = "/api/admin/coins-wallet/merchants";
+    private const string MobileOffers = "/api/mobile/coins-wallet/vouchers/offers";
+
+    [Theory]
+    [InlineData(false, "admin", HttpStatusCode.ServiceUnavailable)]
+    [InlineData(true, "anonymous", HttpStatusCode.Unauthorized)]
+    [InlineData(true, "user", HttpStatusCode.Forbidden)]
+    public async Task MerchantWritesRequireAdminAndConfiguredSql(bool enabled, string actor, HttpStatusCode expected)
+    {
+        await using var app = await StartAsync(enabled);
+        using var client = CreateClient(app, actor);
+        using var response = await client.PostAsJsonAsync(Merchants, new SaveAdminMerchantRequest("Supplier"));
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task AdminVerifiesSupplierAndPurchasesStockManuallyBeforePublishingOffer()
+    {
+        await using var app = await StartAsync(true);
+        using var admin = CreateClient(app, "admin");
+        using var user = CreateClient(app, "user");
+        var now = DateTimeOffset.UtcNow;
+        var actor = app.Services.GetRequiredService<TestSessions>().Admin.Account.UserId;
+
+        using var created = await admin.PostAsJsonAsync(Merchants, new SaveAdminMerchantRequest("Supplier"));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var merchant = Assert.IsType<AdminMerchantDto>(await created.Content.ReadFromJsonAsync<AdminMerchantDto>());
+        Assert.Null(merchant.VerifiedAtUtc);
+        var merchantPath = $"{Merchants}/{merchant.MerchantId}";
+        var offered = new CreateMerchantVoucherOfferRequest("TEST-OFFER", now.AddDays(-1), now.AddDays(7));
+
+        using var beforeVerification = await admin.PostAsJsonAsync($"{merchantPath}/offers", offered);
+        Assert.Equal(HttpStatusCode.Conflict, beforeVerification.StatusCode);
+        using var edit = await admin.PutAsJsonAsync(merchantPath, new SaveAdminMerchantRequest("Verified supplier label"));
+        Assert.Equal(HttpStatusCode.OK, edit.StatusCode);
+        using var verified = await admin.PostAsJsonAsync($"{merchantPath}/verify",
+            new VerifyAdminMerchantRecordRequest("Supplier and purchase details checked manually."));
+        Assert.Equal(HttpStatusCode.OK, verified.StatusCode);
+        var supplier = await verified.Content.ReadFromJsonAsync<AdminMerchantDto>();
+        Assert.Equal("Verified supplier label", supplier?.Name);
+        Assert.Equal(actor, supplier?.VerifiedByAdminUserId);
+        Assert.NotNull(supplier?.VerifiedAtUtc);
+
+        using var offerResponse = await admin.PostAsJsonAsync($"{merchantPath}/offers", offered);
+        Assert.Equal(HttpStatusCode.Created, offerResponse.StatusCode);
+        var offer = Assert.IsType<AdminMerchantOfferDto>(await offerResponse.Content.ReadFromJsonAsync<AdminMerchantOfferDto>());
+        Assert.False(offer.IsActive);
+        using var duplicate = await admin.PostAsJsonAsync($"{merchantPath}/offers", offered);
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
+        var offerVerify = $"{merchantPath}/offers/{offer.OfferId}/verify";
+        var review = new VerifyAdminMerchantRecordRequest("Manual voucher stock checked.");
+        using var emptyStock = await admin.PostAsJsonAsync(offerVerify, review);
+        Assert.Equal(HttpStatusCode.Conflict, emptyStock.StatusCode);
+        using var wrongMerchant = await admin.PostAsJsonAsync($"{Merchants}/{Guid.NewGuid()}/offers/{offer.OfferId}/verify", review);
+        Assert.Equal(HttpStatusCode.NotFound, wrongMerchant.StatusCode);
+
+        using var addInventory = await admin.PostAsJsonAsync("/api/admin/coins-wallet/vouchers/inventory",
+            new AddSampleVoucherInventoryRequest(Guid.NewGuid(), offer.OfferId,
+                "TEST-ADM12-MANUAL-CODE", "private/test-manual-voucher", now.AddDays(3)));
+        Assert.Equal(HttpStatusCode.OK, addInventory.StatusCode);
+        var mobileDrafts = await user.GetFromJsonAsync<SampleVoucherOfferResponse[]>(MobileOffers);
+        Assert.Empty(mobileDrafts!);
+
+        using var publish = await admin.PostAsJsonAsync(offerVerify, review);
+        Assert.Equal(HttpStatusCode.OK, publish.StatusCode);
+        var published = Assert.IsType<AdminMerchantOfferDto>(await publish.Content.ReadFromJsonAsync<AdminMerchantOfferDto>());
+        Assert.True(published.IsActive);
+        Assert.Equal(actor, published.VerifiedByAdminUserId);
+        Assert.NotNull(published.VerifiedAtUtc);
+        Assert.Equal(review.Reason, published.VerificationReason);
+        Assert.Equal(1, published.AvailableStock);
+
+        using var retried = await admin.PostAsJsonAsync(offerVerify, new VerifyAdminMerchantRecordRequest("Retry"));
+        var replay = await retried.Content.ReadFromJsonAsync<AdminMerchantOfferDto>();
+        Assert.Equal(published, replay);
+        var mobilePublished = Assert.Single((await user.GetFromJsonAsync<SampleVoucherOfferResponse[]>(MobileOffers))!);
+        Assert.Equal(offer.OfferId, mobilePublished.OfferId);
+        Assert.Equal(1, mobilePublished.AvailableStock);
+        using var list = await admin.GetAsync($"{merchantPath}/offers");
+        Assert.True(list.Headers.CacheControl?.NoStore);
+        var json = await list.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("TEST-ADM12-MANUAL-CODE", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("private/test-manual-voucher", json, StringComparison.Ordinal);
+        var page = await list.Content.ReadFromJsonAsync<AdminMerchantPage<AdminMerchantOfferDto>>();
+        Assert.NotNull(page);
+        Assert.Equal(published, Assert.Single(page.Items));
+    }
 
     [Theory]
     [InlineData(false, "anonymous", HttpStatusCode.Unauthorized)]
@@ -131,6 +220,14 @@ public sealed class Adm12VoucherStockHttpTests
             var database = Guid.NewGuid().ToString("N");
             builder.Services.AddDbContext<WayhunterSharedDbContext>(options => options.UseInMemoryDatabase(database));
             builder.Services.AddScoped<IAdminVoucherStockReader, SqlAdminVoucherStockReader>();
+            builder.Services.AddScoped<IAdminMerchantStore, SqlAdminMerchantStore>();
+            builder.Services.AddSingleton<IVoucherSecretProtector>(
+                new AesVoucherSecretProtector("MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="));
+            builder.Services.AddScoped<ISampleVoucherAdminStore, SqlSampleVoucherAdminStore>();
+            builder.Services.AddScoped<ISampleVoucherRequestStore, SqlSampleVoucherRequestStore>();
+            builder.Services.AddScoped<SampleVoucherRequestService>();
+            builder.Services.AddScoped(sp => new SampleVoucherAdminService(
+                sp.GetRequiredService<ISampleVoucherAdminStore>(), sp.GetRequiredService<TimeProvider>(), "adm12-test"));
         }
 
         var app = builder.Build();
