@@ -407,6 +407,7 @@ builder.Services.AddNotificationFoundation(builder.Configuration);
 builder.Services.AddAdminSafetyMonitoring();
 builder.Services.AddTripSafetyBatch2Services(builder.Configuration);
 
+builder.AddAdminBrowserAuthentication();
 var app = builder.Build();
 
 app.UseMiddleware<
@@ -421,9 +422,11 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseAuthentication();
+app.UseAdminBrowserReads();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapAdminBrowserAuthentication();
 
 app.MapHub<TripLocationHub>(
     "/hubs/trip-location");

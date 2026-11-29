@@ -1,0 +1,296 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Wayhunter.Api.Extensions;
+using Wayhunter.Domain.Modules.HomeAdsAnalytics.Entities;
+using Wayhunter.Domain.Modules.HomeAdsAnalytics.Enums;
+using Wayhunter.Domain.Modules.IdentitySocial.Entities;
+using Wayhunter.Domain.Modules.TripSafety.Entities;
+using Wayhunter.Infrastructure.Persistence.Configurations.HomeAdsAnalytics;
+using Wayhunter.Infrastructure.Persistence.DbContexts;
+using Wayhunter.Infrastructure.Persistence.Models.CoinsWallet;
+using Wayhunter.Infrastructure.Persistence.Models.IdentitySocial;
+using Xunit;
+
+namespace Wayhunter.IntegrationTests.Modules.IdentitySocial;
+
+public sealed class AdminBrowserCatalogReadSqlTests
+{
+    private const string Origin = "https://admin.example.test";
+    private const string Hazards = "/api/admin/hazards";
+    private const string Merchants = "/api/admin/coins-wallet/merchants";
+    private const string Campaigns = "/api/admin/campaigns";
+
+    [AdminBrowserCatalogSqlFact]
+    public async Task HazardListAndDetailRequireExactGrantsAndMaskQueueFields()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var now = fixture.Now;
+        var first = HazardReport.ReportWithEvidence(Guid.NewGuid(), fixture.Admin.UserId,
+            now.AddMinutes(-3), now.AddMinutes(-4), 6.93, 79.86,
+            "private first description", "private/browser-hazard-first");
+        var second = HazardReport.ReportWithEvidence(Guid.NewGuid(), fixture.Admin.UserId,
+            now.AddMinutes(-2), now.AddMinutes(-3), 6.94, 79.87,
+            "private second description", "private/browser-hazard-second");
+        var denied = HazardReport.ReportWithEvidence(Guid.NewGuid(), fixture.Admin.UserId,
+            now.AddMinutes(-1), now.AddMinutes(-2), 6.95, 79.88,
+            "private denied description", "private/browser-hazard-denied");
+        fixture.Db.HazardReports.AddRange(first, second, denied);
+        fixture.Db.AddRange(fixture.Grant("hazards.read", "hazard", first.Id),
+            fixture.Grant("hazards.read", "hazard", second.Id));
+        await fixture.Db.SaveChangesAsync();
+
+        using var pageOne = await fixture.Client.GetAsync(Hazards + "?page=1&pageSize=1");
+        Assert.Equal(HttpStatusCode.OK, pageOne.StatusCode);
+        Assert.True(pageOne.Headers.CacheControl?.NoStore);
+        using var firstPage = JsonDocument.Parse(await pageOne.Content.ReadAsStringAsync());
+        Assert.Equal(2, firstPage.RootElement.GetProperty("totalCount").GetInt32());
+        Assert.Equal(second.Id, Guid.Parse(firstPage.RootElement.GetProperty("items")[0]
+            .GetProperty("hazardId").GetString()!));
+        var listJson = firstPage.RootElement.GetRawText();
+        Assert.DoesNotContain("reporterUserId", listJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("latitude", listJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("longitude", listJson, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("private", listJson, StringComparison.OrdinalIgnoreCase);
+        Assert.True(firstPage.RootElement.GetProperty("items")[0].GetProperty("hasPhotoEvidence").GetBoolean());
+
+        using var pageTwo = await fixture.Client.GetAsync(Hazards + "?page=2&pageSize=1");
+        using var secondPage = JsonDocument.Parse(await pageTwo.Content.ReadAsStringAsync());
+        Assert.Equal(2, secondPage.RootElement.GetProperty("totalCount").GetInt32());
+        Assert.Equal(first.Id, Guid.Parse(secondPage.RootElement.GetProperty("items")[0]
+            .GetProperty("hazardId").GetString()!));
+
+        using var detail = await fixture.Client.GetAsync($"{Hazards}/{first.Id:D}");
+        Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+        using var detailJson = JsonDocument.Parse(await detail.Content.ReadAsStringAsync());
+        Assert.Equal(first.Id, Guid.Parse(detailJson.RootElement.GetProperty("hazardId").GetString()!));
+        Assert.False(detailJson.RootElement.TryGetProperty("photoAssetReference", out _));
+        using var hidden = await fixture.Client.GetAsync($"{Hazards}/{denied.Id:D}");
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+    }
+
+    [AdminBrowserCatalogSqlFact]
+    public async Task MerchantListAndLinkedOffersFilterBeforePaginationAndNeedBothGrantTypes()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var first = fixture.Merchant("A browser merchant");
+        var second = fixture.Merchant("B browser merchant");
+        var denied = fixture.Merchant("C hidden merchant");
+        var allowedOffer = fixture.Offer();
+        var hiddenOffer = fixture.Offer();
+        fixture.Db.AdminMerchants.AddRange(first, second, denied);
+        fixture.Db.SampleVoucherOffers.AddRange(allowedOffer, hiddenOffer);
+        fixture.Db.AdminMerchantVoucherOffers.AddRange(
+            fixture.Link(first.Id, allowedOffer.Id), fixture.Link(first.Id, hiddenOffer.Id));
+        fixture.Db.AddRange(fixture.Grant("merchants.read", "merchant", first.Id),
+            fixture.Grant("merchants.read", "merchant", second.Id));
+        await fixture.Db.SaveChangesAsync();
+
+        using var pageOne = await fixture.Client.GetAsync(Merchants + "?page=1&pageSize=1");
+        Assert.Equal(HttpStatusCode.OK, pageOne.StatusCode);
+        using var firstPage = JsonDocument.Parse(await pageOne.Content.ReadAsStringAsync());
+        Assert.Equal(2, firstPage.RootElement.GetProperty("totalCount").GetInt32());
+        Assert.Equal(first.Id, Guid.Parse(firstPage.RootElement.GetProperty("items")[0]
+            .GetProperty("merchantId").GetString()!));
+        using var pageTwo = await fixture.Client.GetAsync(Merchants + "?page=2&pageSize=1");
+        using var secondPage = JsonDocument.Parse(await pageTwo.Content.ReadAsStringAsync());
+        Assert.Equal(second.Id, Guid.Parse(secondPage.RootElement.GetProperty("items")[0]
+            .GetProperty("merchantId").GetString()!));
+        Assert.Equal(2, secondPage.RootElement.GetProperty("totalCount").GetInt32());
+
+        using var noOfferGrant = await fixture.Client.GetAsync($"{Merchants}/{first.Id:D}/offers");
+        Assert.Equal(HttpStatusCode.OK, noOfferGrant.StatusCode);
+        using var empty = JsonDocument.Parse(await noOfferGrant.Content.ReadAsStringAsync());
+        Assert.Equal(0, empty.RootElement.GetProperty("totalCount").GetInt32());
+        fixture.Db.Add(fixture.Grant("merchants.read", "merchantOffer", allowedOffer.Id));
+        await fixture.Db.SaveChangesAsync();
+        using var offers = await fixture.Client.GetAsync($"{Merchants}/{first.Id:D}/offers?page=1&pageSize=1");
+        Assert.Equal(HttpStatusCode.OK, offers.StatusCode);
+        using var offersPage = JsonDocument.Parse(await offers.Content.ReadAsStringAsync());
+        Assert.Equal(1, offersPage.RootElement.GetProperty("totalCount").GetInt32());
+        Assert.Equal(allowedOffer.Id, Guid.Parse(offersPage.RootElement.GetProperty("items")[0]
+            .GetProperty("offerId").GetString()!));
+        using var hiddenMerchant = await fixture.Client.GetAsync($"{Merchants}/{denied.Id:D}/offers");
+        Assert.Equal(HttpStatusCode.NotFound, hiddenMerchant.StatusCode);
+    }
+
+    [AdminBrowserCatalogSqlFact]
+    public async Task CampaignAndSponsorReadsHaveSeparateScopedPermissions()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var sponsorOne = new CampaignSponsor { Id = Guid.NewGuid(), Name = "A browser sponsor" };
+        var sponsorTwo = new CampaignSponsor { Id = Guid.NewGuid(), Name = "B browser sponsor" };
+        var deniedSponsor = new CampaignSponsor { Id = Guid.NewGuid(), Name = "C hidden sponsor" };
+        var first = fixture.Campaign(sponsorOne.Id, fixture.Now.AddHours(-3));
+        var second = fixture.Campaign(sponsorTwo.Id, fixture.Now.AddHours(-2));
+        var denied = fixture.Campaign(deniedSponsor.Id, fixture.Now.AddHours(-1));
+        fixture.Db.Set<CampaignSponsor>().AddRange(sponsorOne, sponsorTwo, deniedSponsor);
+        fixture.Db.Set<Campaign>().AddRange(first, second, denied);
+        fixture.Db.AddRange(fixture.Grant("campaigns.read", "campaign", first.Id),
+            fixture.Grant("campaigns.read", "campaign", second.Id));
+        await fixture.Db.SaveChangesAsync();
+
+        using var pageOne = await fixture.Client.GetAsync(Campaigns + "?page=1&pageSize=1");
+        Assert.Equal(HttpStatusCode.OK, pageOne.StatusCode);
+        using var firstPage = JsonDocument.Parse(await pageOne.Content.ReadAsStringAsync());
+        Assert.Equal(2, firstPage.RootElement.GetProperty("totalCount").GetInt32());
+        Assert.Equal(first.Id, Guid.Parse(firstPage.RootElement.GetProperty("items")[0]
+            .GetProperty("id").GetString()!));
+        using var pageTwo = await fixture.Client.GetAsync(Campaigns + "?page=2&pageSize=1");
+        using var secondPage = JsonDocument.Parse(await pageTwo.Content.ReadAsStringAsync());
+        Assert.Equal(2, secondPage.RootElement.GetProperty("totalCount").GetInt32());
+        Assert.Equal(second.Id, Guid.Parse(secondPage.RootElement.GetProperty("items")[0]
+            .GetProperty("id").GetString()!));
+        using var detail = await fixture.Client.GetAsync($"{Campaigns}/{first.Id:D}");
+        Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
+        using var hidden = await fixture.Client.GetAsync($"{Campaigns}/{denied.Id:D}");
+        Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+        using var noSponsors = await fixture.Client.GetAsync(Campaigns + "/sponsors");
+        Assert.Equal(HttpStatusCode.Forbidden, noSponsors.StatusCode);
+
+        fixture.Db.AddRange(fixture.Grant("sponsors.read", "sponsor", sponsorOne.Id),
+            fixture.Grant("sponsors.read", "sponsor", sponsorTwo.Id));
+        await fixture.Db.SaveChangesAsync();
+        using var sponsors = await fixture.Client.GetAsync(Campaigns + "/sponsors");
+        Assert.Equal(HttpStatusCode.OK, sponsors.StatusCode);
+        using var sponsorsJson = JsonDocument.Parse(await sponsors.Content.ReadAsStringAsync());
+        Assert.Equal(2, sponsorsJson.RootElement.GetArrayLength());
+        Assert.Equal(sponsorOne.Id, Guid.Parse(sponsorsJson.RootElement[0].GetProperty("id").GetString()!));
+        Assert.Equal(sponsorTwo.Id, Guid.Parse(sponsorsJson.RootElement[1].GetProperty("id").GetString()!));
+
+        foreach (var grant in fixture.Db.Set<AdminBrowserReadGrant>().Local
+                     .Where(x => x.Permission == "campaigns.read"))
+            grant.RevokedAtUtc = fixture.Now;
+        await fixture.Db.SaveChangesAsync();
+        using var campaignsDenied = await fixture.Client.GetAsync(Campaigns);
+        Assert.Equal(HttpStatusCode.Forbidden, campaignsDenied.StatusCode);
+        using var sponsorsStillAllowed = await fixture.Client.GetAsync(Campaigns + "/sponsors");
+        Assert.Equal(HttpStatusCode.OK, sponsorsStillAllowed.StatusCode);
+    }
+
+    private sealed class Fixture : IAsyncDisposable
+    {
+        private readonly WebApplicationFactory<Program> _factory;
+        public readonly WayhunterSharedDbContext Db;
+        public readonly HttpClient Client;
+        public readonly UserAccount Admin;
+        public readonly DateTimeOffset Now;
+
+        private Fixture(WebApplicationFactory<Program> factory, WayhunterSharedDbContext db,
+            HttpClient client, UserAccount admin, DateTimeOffset now)
+        {
+            _factory = factory;
+            Db = db;
+            Client = client;
+            Admin = admin;
+            Now = now;
+        }
+
+        public static async Task<Fixture> CreateAsync()
+        {
+            var connection = new SqlConnectionStringBuilder(
+                Environment.GetEnvironmentVariable(AdminBrowserCatalogSqlTests.ConnectionVariable));
+            Assert.Equal(@"(localdb)\MSSQLLocalDB", connection.DataSource, ignoreCase: true);
+            Assert.Equal("Wayhunter_Test_AdminBrowserCatalog", connection.InitialCatalog);
+            Assert.True(connection.IntegratedSecurity);
+            await using (var sql = new SqlConnection(connection.ConnectionString))
+            {
+                await sql.OpenAsync();
+                await using var check = new SqlCommand("SELECT DB_NAME()", sql);
+                Assert.Equal("Wayhunter_Test_AdminBrowserCatalog", (string?)await check.ExecuteScalarAsync());
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var password = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24));
+            var email = $"browser-reads-{Guid.NewGuid():N}@example.test";
+            var hash = new PasswordHasher<object>().HashPassword(new object(), password);
+            var admin = UserAccount.RegisterPending("Browser reads test", email, hash, now.AddMinutes(-2));
+            admin.ActivateAfterVerifiedOtp(now.AddMinutes(-1));
+            var db = new WayhunterSharedDbContext(new DbContextOptionsBuilder<WayhunterSharedDbContext>()
+                .UseSqlServer(connection.ConnectionString).Options);
+            db.Users.Add(admin);
+            db.UserRoleAssignments.Add(UserRoleAssignmentRow.CreateTrusted(admin.UserId, now.AddMinutes(-1), null));
+            await db.SaveChangesAsync();
+
+            var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            {
+                var config = new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:WayhunterSharedDb"] = connection.ConnectionString,
+                    ["Identity:EnableSharedAuthentication"] = "true",
+                    ["Identity:AdministratorRole"] = "Admin",
+                    ["Authentication:Jwt:Issuer"] = "browser-reads-sql-test",
+                    ["Authentication:Jwt:Audience"] = "mobile-sql-test",
+                    ["Authentication:Jwt:SigningSecret"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+                    ["AdminBrowserAuth:Enabled"] = "true",
+                    ["AdminBrowserAuth:EnableCatalogReads"] = "true",
+                    ["AdminBrowserAuth:AllowedOrigins:0"] = Origin,
+                    ["TripSafety:EnableSqlPersistence"] = "true",
+                    ["CoinsWallet:EnableSqlVoucherRuntime"] = "true",
+                    ["CoinsWallet:EnableAdminMerchantManagement"] = "true",
+                    ["CoinsWallet:VoucherProtectionKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+                    ["Campaigns:EnableAdminManagement"] = "true"
+                };
+                foreach (var (key, value) in config)
+                    builder.UseSetting(key, value);
+                builder.ConfigureAppConfiguration((_, settings) => settings.AddInMemoryCollection(config));
+            });
+            var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri(Origin) });
+            using var bootstrap = await client.GetAsync("/api/admin/auth/session");
+            Assert.Equal(HttpStatusCode.Unauthorized, bootstrap.StatusCode);
+            using var login = new HttpRequestMessage(HttpMethod.Post, "/api/admin/auth/login")
+            {
+                Content = JsonContent.Create(new { email, password })
+            };
+            login.Headers.Add("Origin", Origin);
+            login.Headers.Add("X-Wayhunter-CSRF", Assert.Single(bootstrap.Headers.GetValues("X-Wayhunter-CSRF")));
+            using var loggedIn = await client.SendAsync(login);
+            Assert.Equal(HttpStatusCode.OK, loggedIn.StatusCode);
+            return new Fixture(factory, db, client, admin, now);
+        }
+
+        public AdminBrowserReadGrant Grant(string permission, string type, Guid id) => new()
+        {
+            UserId = Admin.UserId, Permission = permission, ResourceType = type,
+            ResourceId = id, GrantedAtUtc = Now.AddMinutes(-1)
+        };
+
+        public AdminMerchantRow Merchant(string name) => new()
+        {
+            Id = Guid.NewGuid(), Name = name + Guid.NewGuid().ToString("N"),
+            CreatedByAdminUserId = Admin.UserId, UpdatedByAdminUserId = Admin.UserId,
+            CreatedAtUtc = Now, UpdatedAtUtc = Now
+        };
+
+        public SampleVoucherOfferRow Offer() => new()
+        {
+            Id = Guid.NewGuid(), OfferCode = "BROWSER-READ-" + Guid.NewGuid().ToString("N"),
+            CostCoins = 10000, ReferenceValueLkr = 100, IsActive = false,
+            ValidFromUtc = Now.AddHours(-1), ValidUntilUtc = Now.AddDays(1)
+        };
+
+        public AdminMerchantVoucherOfferRow Link(Guid merchantId, Guid offerId) => new()
+        {
+            MerchantId = merchantId, OfferId = offerId, CreatedByAdminUserId = Admin.UserId,
+            CreatedAtUtc = Now
+        };
+
+        public Campaign Campaign(Guid sponsorId, DateTimeOffset start) => new(
+            Guid.NewGuid(), CampaignType.SponsoredGame, sponsorId, Guid.NewGuid(), null,
+            100, start, Now.AddDays(1));
+
+        public async ValueTask DisposeAsync()
+        {
+            Client.Dispose();
+            _factory.Dispose();
+            await Db.DisposeAsync();
+        }
+    }
+}

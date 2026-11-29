@@ -24,6 +24,7 @@ public sealed class CampaignsController(
     IConfiguration configuration, TimeProvider clock, WayhunterSharedDbContext? db = null) : ControllerBase
 {
     [HttpGet]
+    [AdminBrowserReadAttribute(AdminBrowserRead.Campaigns)]
     public Task<IActionResult> List(int page = 1, int pageSize = 20, CancellationToken ct = default) =>
         Execute(async (store, _) =>
         {
@@ -37,6 +38,7 @@ public sealed class CampaignsController(
         });
 
     [HttpGet("{id:guid}")]
+    [AdminBrowserReadAttribute(AdminBrowserRead.Campaign)]
     public Task<IActionResult> Get(Guid id, CancellationToken ct) =>
         Execute(async (store, _) => Ok(await FindCampaign(store, id, ct)));
 
@@ -96,6 +98,7 @@ public sealed class CampaignsController(
         }));
 
     [HttpGet("sponsors")]
+    [AdminBrowserReadAttribute(AdminBrowserRead.Sponsors)]
     public Task<IActionResult> Sponsors(CancellationToken ct) =>
         Execute(async (store, _) => Ok(await store.Set<CampaignSponsor>().AsNoTracking()
             .OrderBy(x => x.Name).ThenBy(x => x.Id).ToArrayAsync(ct)));
