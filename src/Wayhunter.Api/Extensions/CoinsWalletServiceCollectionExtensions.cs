@@ -135,6 +135,8 @@ public static class CoinsWalletServiceCollectionExtensions
             ISampleVoucherAdminStore,
             SqlSampleVoucherAdminStore>();
 
+        services.TryAddScoped<IAdminVoucherStockReader, SqlAdminVoucherStockReader>();
+
         services.TryAddScoped<
             ICoinAdministrationStore,
             SqlCoinAdministrationStore>();

@@ -202,7 +202,9 @@ public sealed class M5DraftDevelopmentApiHttpTests
         var operationCount = paths.EnumerateObject()
             .Sum(path => path.Value.EnumerateObject().Count());
         _output.WriteLine("Swagger operation count: {0}", operationCount);
-        Assert.Equal(123, operationCount);
+        Assert.Equal(124, operationCount);
+        Assert.True(paths.TryGetProperty("/api/admin/coins-wallet/vouchers/stock", out var voucherStock));
+        Assert.True(voucherStock.TryGetProperty("get", out _));
         Assert.True(paths.TryGetProperty("/api/mobile/home", out var home));
         Assert.True(home.TryGetProperty("get", out _));
         Assert.True(paths.TryGetProperty("/api/mobile/games/drafts", out var drafts));

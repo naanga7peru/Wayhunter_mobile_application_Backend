@@ -39,6 +39,7 @@ public sealed class SqlSampleVoucherRequestStore
             .Select(x => x.PostedCoins - x.ReservedCoins)
             .SingleOrDefaultAsync(cancellationToken);
 
+        var available = _db.SampleVoucherInventory.AvailableAt(nowUtc);
         var offers = await _db.SampleVoucherOffers
             .AsNoTracking()
             .Where(x => x.IsActive &&
@@ -51,10 +52,7 @@ public sealed class SqlSampleVoucherRequestStore
                 x.CostCoins,
                 x.ReferenceValueLkr,
                 x.ValidUntilUtc,
-                AvailableStock = _db.SampleVoucherInventory.Count(i =>
-                    i.OfferId == x.Id &&
-                    i.AssignedRequestId == null &&
-                    i.ExpiresAtUtc > nowUtc)
+                AvailableStock = available.Count(i => i.OfferId == x.Id)
             })
             .Where(x => x.AvailableStock > 0)
             .OrderBy(x => x.OfferCode)
