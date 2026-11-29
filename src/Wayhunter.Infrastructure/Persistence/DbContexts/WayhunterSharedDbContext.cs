@@ -270,6 +270,8 @@ public sealed class WayhunterSharedDbContext : DbContext
         ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        modelBuilder.ApplyConfiguration(new CampaignConfiguration());
+        CampaignConfiguration.ConfigureSupportingTables(modelBuilder);
 
         // ======================================
         // M1 - Identity

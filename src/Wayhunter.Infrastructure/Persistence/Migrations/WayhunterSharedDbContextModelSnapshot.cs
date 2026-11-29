@@ -82,6 +82,48 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Wayhunter.Domain.Modules.HomeAdsAnalytics.Entities.Campaign", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<long>("BudgetCoins")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("ContentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("EndAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<Guid>("SponsorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("StartAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<string>("TargetDistrict")
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<int>("Type")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SponsorId");
+
+                    b.ToTable("AdminCampaigns", (string)null);
+                });
+
             modelBuilder.Entity("Wayhunter.Domain.Modules.HunterPlaces.Entities.HunterEvidence", b =>
                 {
                     b.Property<Guid>("Id")
@@ -850,6 +892,80 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_TripSafety_TripMembers_RemovalState", "([IsActive] = 1 AND [RemovedAtUtc] IS NULL) OR ([IsActive] = 0 AND [RemovedAtUtc] IS NOT NULL AND [RemovedAtUtc] >= [JoinedAtUtc])");
                         });
+                });
+
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Configurations.HomeAdsAnalytics.CampaignAdminAudit", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateTimeOffset>("AtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("RecordId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RecordId", "AtUtc");
+
+                    b.ToTable("CampaignAdminAudits", (string)null);
+                });
+
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Configurations.HomeAdsAnalytics.CampaignContentAuthorization", b =>
+                {
+                    b.Property<Guid>("SponsorId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Type")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("ContentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTimeOffset>("VerifiedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("VerifiedBy")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.HasKey("SponsorId", "Type", "ContentId");
+
+                    b.ToTable("CampaignContentAuthorizations", (string)null);
+                });
+
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Configurations.HomeAdsAnalytics.CampaignSponsor", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("CampaignSponsors", (string)null);
                 });
 
             modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.CoinsWallet.AdminMerchantRow", b =>
@@ -3075,6 +3191,15 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                     b.ToTable("TripSafety_SafeCheckIns", (string)null);
                 });
 
+            modelBuilder.Entity("Wayhunter.Domain.Modules.HomeAdsAnalytics.Entities.Campaign", b =>
+                {
+                    b.HasOne("Wayhunter.Infrastructure.Persistence.Configurations.HomeAdsAnalytics.CampaignSponsor", null)
+                        .WithMany()
+                        .HasForeignKey("SponsorId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Wayhunter.Domain.Modules.HunterPlaces.Entities.HunterEvidence", b =>
                 {
                     b.HasOne("Wayhunter.Domain.Modules.HunterPlaces.Entities.HunterSubmission", null)
@@ -3296,6 +3421,15 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired()
                         .HasConstraintName("FK_TripSafety_TripMembers_Trips_TripPlanId");
+                });
+
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Configurations.HomeAdsAnalytics.CampaignContentAuthorization", b =>
+                {
+                    b.HasOne("Wayhunter.Infrastructure.Persistence.Configurations.HomeAdsAnalytics.CampaignSponsor", null)
+                        .WithMany()
+                        .HasForeignKey("SponsorId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.CoinsWallet.AdminMerchantVoucherOfferRow", b =>

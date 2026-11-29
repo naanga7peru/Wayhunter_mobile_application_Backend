@@ -4,15 +4,17 @@ namespace Wayhunter.Domain.Modules.HomeAdsAnalytics.Entities;
 
 public sealed class Campaign
 {
-    public Guid Id { get; }
-    public CampaignType Type { get; }
-    public Guid SponsorId { get; }
-    public Guid ContentId { get; }
-    public string? TargetDistrict { get; }
-    public long BudgetCoins { get; }
-    public DateTimeOffset StartAtUtc { get; }
-    public DateTimeOffset EndAtUtc { get; }
+    public Guid Id { get; private set; }
+    public CampaignType Type { get; private set; }
+    public Guid SponsorId { get; private set; }
+    public Guid ContentId { get; private set; }
+    public string? TargetDistrict { get; private set; }
+    public long BudgetCoins { get; private set; }
+    public DateTimeOffset StartAtUtc { get; private set; }
+    public DateTimeOffset EndAtUtc { get; private set; }
     public CampaignStatus Status { get; private set; }
+
+    private Campaign() { }
 
     public Campaign(
         Guid id,
@@ -47,6 +49,20 @@ public sealed class Campaign
         BudgetCoins = budgetCoins;
         StartAtUtc = startAt.ToUniversalTime();
         EndAtUtc = endAt.ToUniversalTime();
+    }
+
+    public void Edit(Campaign replacement)
+    {
+        if (Status != CampaignStatus.Draft)
+            throw new InvalidOperationException("Only draft campaigns can be edited.");
+
+        Type = replacement.Type;
+        SponsorId = replacement.SponsorId;
+        ContentId = replacement.ContentId;
+        TargetDistrict = replacement.TargetDistrict;
+        BudgetCoins = replacement.BudgetCoins;
+        StartAtUtc = replacement.StartAtUtc;
+        EndAtUtc = replacement.EndAtUtc;
     }
 
     public void Schedule(DateTimeOffset now)

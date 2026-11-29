@@ -163,6 +163,9 @@ if (enableSharedAuthentication)
             builder.Configuration);
     }
 
+    if (builder.Configuration.GetValue<bool>("Campaigns:EnableAdminManagement"))
+        builder.Services.AddWayhunterSharedPersistence(builder.Configuration);
+
     var enableAdvertisementSqlPersistence =
         builder.Configuration.GetValue<bool>(
             "Advertisements:EnableSqlPersistence");
