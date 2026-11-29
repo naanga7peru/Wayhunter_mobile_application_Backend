@@ -26,6 +26,34 @@ public sealed class EfHazardReportRepository
             throw new ArgumentNullException(nameof(context));
     }
 
+    public async Task<HazardReportPage> GetAdminPageAsync(
+        int offset,
+        int pageSize,
+        HazardStatus? status = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (offset < 0 || pageSize < 1)
+            throw new ArgumentOutOfRangeException(nameof(offset));
+
+        var query = _context.HazardReports.AsNoTracking().AsQueryable();
+        if (status.HasValue)
+            query = query.Where(x => x.Status == status.Value);
+
+        var total = await query.CountAsync(cancellationToken);
+        var items = await query.OrderByDescending(x => x.ReportedAtUtc)
+            .ThenBy(x => x.Id)
+            .Skip(offset)
+            .Take(pageSize)
+            .ToListAsync(cancellationToken);
+        return new HazardReportPage(items, total);
+    }
+
+    public Task<HazardReport?> GetAdminByIdAsync(
+        Guid hazardId,
+        CancellationToken cancellationToken = default) =>
+        _context.HazardReports.AsNoTracking().SingleOrDefaultAsync(
+            x => x.Id == hazardId, cancellationToken);
+
     public async Task AddAsync(
         HazardReport hazard,
         CancellationToken cancellationToken = default)

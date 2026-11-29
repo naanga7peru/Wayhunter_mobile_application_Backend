@@ -202,7 +202,7 @@ public sealed class M5DraftDevelopmentApiHttpTests
         var operationCount = paths.EnumerateObject()
             .Sum(path => path.Value.EnumerateObject().Count());
         _output.WriteLine("Swagger operation count: {0}", operationCount);
-        Assert.Equal(120, operationCount);
+        Assert.Equal(123, operationCount);
         Assert.True(paths.TryGetProperty("/api/mobile/home", out var home));
         Assert.True(home.TryGetProperty("get", out _));
         Assert.True(paths.TryGetProperty("/api/mobile/games/drafts", out var drafts));
@@ -220,6 +220,10 @@ public sealed class M5DraftDevelopmentApiHttpTests
             "/api/admin/games/reviews/{gameId}/approve", out _));
         Assert.True(paths.TryGetProperty(
             "/api/admin/games/reviews/{gameId}/reject", out _));
+        Assert.True(paths.TryGetProperty("/api/admin/hazards", out var adminHazards));
+        Assert.True(adminHazards.TryGetProperty("get", out _));
+        Assert.True(paths.TryGetProperty("/api/admin/hazards/{hazardId}", out var adminHazard));
+        Assert.True(adminHazard.TryGetProperty("get", out _));
     }
 
     private static CreateGameDraftDto TextDraft(string title) => new(
