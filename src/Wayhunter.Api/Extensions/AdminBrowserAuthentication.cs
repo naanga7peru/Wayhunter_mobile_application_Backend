@@ -12,6 +12,8 @@ using Microsoft.EntityFrameworkCore;
 using Wayhunter.Api.Contracts.Responses;
 using Wayhunter.Api.Services.IdentitySocial;
 using Wayhunter.Infrastructure.Persistence.DbContexts;
+using Wayhunter.Domain.Modules.IdentitySocial.Enums;
+using Wayhunter.Domain.Modules.TravelPlanning.Enums;
 
 namespace Wayhunter.Api.Extensions;
 
@@ -206,6 +208,65 @@ public static class AdminBrowserAuthentication
                 : Results.Ok(session);
         });
 
+
+        // Global Dashboard aggregates are available only to an active Admin browser session
+        // with an explicit unexpired module grant. Independent opt-in avoids accidental exposure.
+        group.MapGet("/dashboard/overview", async (
+            HttpContext http, BrowserSessions sessions, WayhunterSharedDbContext db,
+            AdminBrowserCatalog catalog, IConfiguration configuration, TimeProvider clock,
+            CancellationToken ct) =>
+        {
+            if (!configuration.GetValue<bool>("AdminBrowserAuth:EnableDashboardOverview") ||
+                !configuration.GetValue<bool>("AdminBrowserAuth:EnableCatalogReads") ||
+                !db.Database.IsSqlServer())
+                return Error(http, 503, "ADMIN_UNAVAILABLE", "Dashboard overview is unavailable.");
+
+            try
+            {
+                return await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+                {
+                    db.ChangeTracker.Clear();
+                    await using var transaction = await db.Database.BeginTransactionAsync(
+                        IsolationLevel.Serializable, ct);
+
+                    var identity = await sessions.AuthorizeAsync(http.Request.Cookies[Cookie], ct);
+                    if (identity is null)
+                        return Error(http, 401, "ADMIN_SESSION_REQUIRED", "Sign in to continue.");
+
+                    if (!await sessions.IsAdminAsync(identity.UserId, ct))
+                        return Error(http, 403, "ADMIN_SESSION_DENIED", "Administrator access is unavailable.");
+
+                    var now = clock.GetUtcNow();
+                    var permissions = await catalog.PermissionsAsync(identity.UserId, now, ct);
+                    if (!permissions.Contains(AdminBrowserCatalog.DashboardOverview, StringComparer.Ordinal))
+                        return Error(http, 403, "ADMIN_ACCESS_DENIED", "Dashboard access is unavailable.");
+
+                    var verifiedAccounts = await db.Users.AsNoTracking().CountAsync(
+                        account => account.Status == UserAccountStatus.Active &&
+                            account.VerifiedAtUtc != null &&
+                            account.DeletionRequestedAtUtc == null, ct);
+
+                    // The current Trips schema has Draft/Cancelled, not an actual
+                    // in-progress journey flag. Count non-cancelled date-window trips.
+                    var today = DateOnly.FromDateTime(now.UtcDateTime);
+                    var activeTrips = await db.Trips.AsNoTracking().CountAsync(
+                        trip => trip.DraftStatus != TripDraftStatus.Cancelled &&
+                            trip.StartDate <= today && trip.EndDate >= today, ct);
+
+                    await transaction.CommitAsync(ct);
+                    return Results.Ok(new
+                    {
+                        activeVerifiedAccounts = verifiedAccounts,
+                        activeTrips
+                    });
+                });
+            }
+            catch (Exception ex) when (ex is SqlException or DbUpdateException or TimeoutException
+                or Microsoft.EntityFrameworkCore.Storage.RetryLimitExceededException)
+            {
+                return Error(http, 503, "ADMIN_UNAVAILABLE", "Dashboard overview is unavailable.");
+            }
+        });
 
         group.MapPost("/auth/logout", async (HttpContext http, BrowserSessions sessions, IIdentitySessionRevocationStore revocation,
             TimeProvider clock, CancellationToken ct) =>
