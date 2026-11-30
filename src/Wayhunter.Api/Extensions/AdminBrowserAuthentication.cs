@@ -85,7 +85,7 @@ public static class AdminBrowserAuthentication
             }
 
             var db = http.RequestServices.GetRequiredService<WayhunterSharedDbContext>();
-            if (operation.Operation == AdminBrowserRead.DashboardRegistrations &&
+            if (operation.Operation is (AdminBrowserRead.DashboardRegistrations or AdminBrowserRead.DashboardPlannedTrips) &&
                 (!app.Environment.IsDevelopment() || !db.Database.IsSqlServer() ||
                     !AdminBrowserCatalog.IsAllowedRegistrationDatabase(db.Database.GetConnectionString(),
                         app.Configuration["AdminBrowserAuth:DashboardAnalyticsLocalDbInstance"])))
