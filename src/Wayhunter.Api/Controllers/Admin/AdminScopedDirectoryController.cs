@@ -35,6 +35,10 @@ public sealed class AdminScopedDirectoryController : ControllerBase
     [AdminBrowserReadAttribute(AdminBrowserRead.SafetySessions)]
     public IActionResult SafetySessions() => Forbid();
 
+    [HttpGet("dashboard/registrations")]
+    [AdminBrowserReadAttribute(AdminBrowserRead.DashboardRegistrations)]
+    public IActionResult DashboardRegistrations() => Forbid();
+
     [HttpGet("settings/audit/own")]
     [AdminBrowserReadAttribute(AdminBrowserRead.OwnAudit)]
     public IActionResult OwnAudit() => Forbid();

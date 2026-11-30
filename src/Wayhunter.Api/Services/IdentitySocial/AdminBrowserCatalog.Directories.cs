@@ -22,7 +22,7 @@ internal sealed partial class AdminBrowserCatalog
     {
         var (permission, resource) = operation switch
         {
-            AdminBrowserRead.Users => (UserDirectory, "user"),
+            AdminBrowserRead.Users or AdminBrowserRead.DashboardRegistrations => (UserDirectory, "user"),
             AdminBrowserRead.Places or AdminBrowserRead.Place => (PublishedPlaces, "place"),
             AdminBrowserRead.GameQueue => (GameCreationQueue, "game"),
             AdminBrowserRead.NotificationHistory or AdminBrowserRead.NotificationSummary => (NotificationReads, "notificationJob"),
@@ -46,6 +46,9 @@ internal sealed partial class AdminBrowserCatalog
         var allowed = grants.Where(x => x.ResourceId != Guid.Empty).Select(x => x.ResourceId);
         if (!await allowed.AnyAsync(ct))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+        if (operation == AdminBrowserRead.DashboardRegistrations)
+            return await ReadDashboardRegistrationsAsync(http, allowed, now, ct);
 
         if (!TryPageValue(http, "page", 1, out var page) || !TryPageValue(http, "pageSize", 20, out var size) ||
             page < 1 || size is < 1 or > 100 || (page - 1L) * size > int.MaxValue)
