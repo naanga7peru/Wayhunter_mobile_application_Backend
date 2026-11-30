@@ -50,12 +50,19 @@ internal sealed partial class AdminBrowserCatalog(WayhunterSharedDbContext db, I
                 x.Permission == GameCreationQueue && x.ResourceType == "game" && x.ResourceId != Guid.Empty ||
                 x.Permission == NotificationReads && x.ResourceType == "notificationJob" && x.ResourceId != Guid.Empty ||
                 x.Permission == OwnAuditReads && x.ResourceType == "module" && x.ResourceId == Guid.Empty ||
+                x.Permission == TripDirectory && x.ResourceType == "trip" && x.ResourceId != Guid.Empty ||
+                x.Permission == GroupSafety && x.ResourceType == "tripSession" && x.ResourceId != Guid.Empty &&
+                    Active(actor, now).Any(g => g.Permission == GroupSafety && g.ResourceType == "trip" && g.ResourceId != Guid.Empty) ||
                 x.Permission == DashboardOverview && x.ResourceType == "module" && x.ResourceId == Guid.Empty)
             .Select(x => x.Permission).Distinct().ToArrayAsync(ct);
 
     internal async Task<IResult> ReadAsync(
         HttpContext http, AdminBrowserRead operation, string actor, DateTimeOffset now, CancellationToken ct)
     {
+        var tripRead = await ReadAuditedTripsAsync(http, operation, actor, ct);
+        if (tripRead is not null)
+            return tripRead;
+
         var directory = await ReadDirectoryAsync(http, operation, actor, now, ct);
         if (directory is not null)
             return directory;

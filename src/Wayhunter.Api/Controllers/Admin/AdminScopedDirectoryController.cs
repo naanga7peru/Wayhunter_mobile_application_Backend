@@ -27,6 +27,14 @@ public sealed class AdminScopedDirectoryController : ControllerBase
     [AdminBrowserReadAttribute(AdminBrowserRead.GameQueue)]
     public IActionResult GameQueue() => Forbid();
 
+    [HttpGet("trips")]
+    [AdminBrowserReadAttribute(AdminBrowserRead.Trips)]
+    public IActionResult Trips() => Forbid();
+
+    [HttpGet("safety/sessions")]
+    [AdminBrowserReadAttribute(AdminBrowserRead.SafetySessions)]
+    public IActionResult SafetySessions() => Forbid();
+
     [HttpGet("settings/audit/own")]
     [AdminBrowserReadAttribute(AdminBrowserRead.OwnAudit)]
     public IActionResult OwnAudit() => Forbid();

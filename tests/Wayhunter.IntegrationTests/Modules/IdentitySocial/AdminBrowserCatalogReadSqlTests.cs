@@ -305,6 +305,118 @@ public sealed class AdminBrowserCatalogReadSqlTests
         Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
     }
 
+    [AuditedTripSqlFact]
+    public async Task AuditedTripAndSafetyReadsFilterExactGrantsAndFailClosed()
+    {
+        var target = new SqlConnectionStringBuilder(
+            Environment.GetEnvironmentVariable(AdminBrowserCatalogSqlTests.ConnectionVariable));
+        Assert.Equal(@"(localdb)\WayhunterADM01Private", target.DataSource, ignoreCase: true);
+        Assert.Equal("Wayhunter_Test_AdminBrowserCatalog_Admin7", target.InitialCatalog);
+
+        await using var fixture = await Fixture.CreateAsync(auditedTrips: true);
+        const string trips = "/api/admin/trips";
+        const string sessions = "/api/admin/safety/sessions";
+        string Detail(Guid trip, Guid session) => $"/api/admin/safety/trips/{trip:D}/sessions/{session:D}";
+
+        using var signedOut = fixture.CreateSignedOutClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await signedOut.GetAsync(trips)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await signedOut.GetAsync(sessions)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await signedOut.GetAsync(Detail(Guid.NewGuid(), Guid.NewGuid()))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await fixture.Client.GetAsync(trips)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await fixture.Client.GetAsync(sessions)).StatusCode);
+
+        var trip = new Wayhunter.Domain.Modules.TravelPlanning.Entities.TripPlan(
+            fixture.Admin.UserId, "Private fixture itinerary", new(2027, 1, 1), new(2027, 1, 2), 0, "Car", 2);
+        trip.AddStop("Private fixture stop", latitude: 9, longitude: 80);
+        var hiddenTrip = new Wayhunter.Domain.Modules.TravelPlanning.Entities.TripPlan(
+            fixture.Admin.UserId, "Hidden itinerary", new(2027, 1, 2), new(2027, 1, 3), 0, "Car", 2);
+        var session = Wayhunter.Domain.Modules.TripSafety.Entities.LiveTripSession.Start(Guid.NewGuid(), trip.Id, fixture.Now);
+        var hidden = Wayhunter.Domain.Modules.TripSafety.Entities.LiveTripSession.Start(Guid.NewGuid(), hiddenTrip.Id, fixture.Now);
+        fixture.Db.Trips.AddRange(trip, hiddenTrip);
+        await fixture.Db.SaveChangesAsync();
+        fixture.Db.LiveTripSessions.AddRange(session, hidden);
+        var tripGrant = fixture.Grant("trips.directory.read", "trip", trip.Id);
+        var groupGrant = fixture.Grant("group-trips.safety.read", "trip", trip.Id);
+        fixture.Db.AddRange(tripGrant, groupGrant,
+            fixture.Grant("group-trips.safety.read", "tripSession", session.SessionId),
+            fixture.Grant("group-trips.safety.read", "tripSession", hidden.SessionId));
+        await fixture.Db.SaveChangesAsync();
+
+        var reads = await Task.WhenAll(fixture.Client.GetAsync(trips + "?pageSize=1"),
+            fixture.Client.GetAsync(sessions + "?pageSize=1"));
+        foreach (var response in reads)
+        {
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal(1, body.RootElement.GetProperty("totalCount").GetInt32());
+            Assert.Single(body.RootElement.GetProperty("items").EnumerateArray());
+            Assert.DoesNotContain("Private fixture", body.RootElement.GetRawText(), StringComparison.Ordinal);
+            Assert.DoesNotContain("latitude", body.RootElement.GetRawText(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        var exactTrip = trips + "?tripId=" + trip.Id;
+        var exactSession = Detail(trip.Id, session.SessionId);
+        Assert.Equal(HttpStatusCode.OK, (await fixture.Client.GetAsync(exactTrip)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await fixture.Client.GetAsync(exactSession)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await fixture.Client.GetAsync(trips + "?tripId=" + hiddenTrip.Id)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await fixture.Client.GetAsync(Detail(hiddenTrip.Id, hidden.SessionId))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await fixture.Client.GetAsync(Detail(trip.Id, hidden.SessionId))).StatusCode);
+
+        var actor = Guid.Parse(fixture.Admin.UserId);
+        Assert.Equal(2, await fixture.Db.Database.SqlQuery<int>(
+            $"SELECT COUNT(*) AS Value FROM dbo.AdminTripReadAudit WHERE ActorId={actor}").SingleAsync());
+        Assert.Equal(2, await fixture.Db.Database.SqlQuery<int>(
+            $"SELECT COUNT(*) AS Value FROM dbo.AdminSafetyReadAudit WHERE ActorId={actor}").SingleAsync());
+
+        await fixture.Db.Database.ExecuteSqlRawAsync(FormattableString.Invariant(
+            $"CREATE TRIGGER dbo.AuditedTripFixtureFailure ON dbo.AdminTripReadAudit AFTER INSERT AS IF EXISTS (SELECT 1 FROM inserted WHERE ActorId='{actor:D}') THROW 51054, 'Fixture audit failure', 1;"));
+        try
+        {
+            using var failed = await fixture.Client.GetAsync(exactTrip);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
+            Assert.DoesNotContain(trip.Id.ToString("D"), await failed.Content.ReadAsStringAsync());
+        }
+        finally { await fixture.Db.Database.ExecuteSqlRawAsync("DROP TRIGGER dbo.AuditedTripFixtureFailure;"); }
+
+        await fixture.Db.Database.ExecuteSqlRawAsync(FormattableString.Invariant(
+            $"CREATE TRIGGER dbo.AuditedSafetyFixtureFailure ON dbo.AdminSafetyReadAudit AFTER INSERT AS IF EXISTS (SELECT 1 FROM inserted WHERE ActorId='{actor:D}') THROW 51054, 'Fixture audit failure', 1;"));
+        try
+        {
+            using var failed = await fixture.Client.GetAsync(exactSession);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
+            Assert.DoesNotContain(session.SessionId.ToString("D"), await failed.Content.ReadAsStringAsync());
+        }
+        finally { await fixture.Db.Database.ExecuteSqlRawAsync("DROP TRIGGER dbo.AuditedSafetyFixtureFailure;"); }
+
+        tripGrant.RevokedAtUtc = DateTimeOffset.UtcNow;
+        groupGrant.RevokedAtUtc = DateTimeOffset.UtcNow;
+        await fixture.Db.SaveChangesAsync();
+        Assert.Equal(HttpStatusCode.Forbidden, (await fixture.Client.GetAsync(exactTrip)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await fixture.Client.GetAsync(exactSession)).StatusCode);
+
+        var role = await fixture.Db.UserRoleAssignments.SingleAsync(x => x.UserId == fixture.Admin.UserId);
+        role.RevokeTrusted(DateTimeOffset.UtcNow, null);
+        await fixture.Db.SaveChangesAsync();
+        Assert.Equal(HttpStatusCode.Forbidden, (await fixture.Client.GetAsync(trips)).StatusCode);
+    }
+
+    [AdminBrowserCatalogSqlFact]
+    public async Task AuditedTripReadsStayUnavailableWithoutTheFeatureSwitch()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await fixture.Client.GetAsync("/api/admin/trips")).StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await fixture.Client.GetAsync("/api/admin/safety/sessions")).StatusCode);
+    }
+
+    private sealed class AuditedTripSqlFact : FactAttribute
+    {
+        public AuditedTripSqlFact()
+        {
+            if (Environment.GetEnvironmentVariable("WAYHUNTER_AUDITED_TRIP_SQL") != "1")
+                Skip = "Requires reviewed audited procedures in the isolated private LocalDB catalog.";
+        }
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         private readonly WebApplicationFactory<Program> _factory;
@@ -323,7 +435,9 @@ public sealed class AdminBrowserCatalogReadSqlTests
             Now = now;
         }
 
-        public static async Task<Fixture> CreateAsync()
+        public HttpClient CreateSignedOutClient() => _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri(Origin) });
+
+        public static async Task<Fixture> CreateAsync(bool auditedTrips = false)
         {
             var connection = new SqlConnectionStringBuilder(
                 Environment.GetEnvironmentVariable(AdminBrowserCatalogSqlTests.ConnectionVariable));
@@ -359,6 +473,7 @@ public sealed class AdminBrowserCatalogReadSqlTests
                     ["Authentication:Jwt:SigningSecret"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
                     ["AdminBrowserAuth:Enabled"] = "true",
                     ["AdminBrowserAuth:EnableCatalogReads"] = "true",
+                    ["AdminBrowserAuth:EnableAuditedTripReads"] = auditedTrips.ToString(),
                     ["AdminBrowserAuth:AllowedOrigins:0"] = Origin,
                     ["TripSafety:EnableSqlPersistence"] = "true",
                     ["CoinsWallet:EnableSqlVoucherRuntime"] = "true",

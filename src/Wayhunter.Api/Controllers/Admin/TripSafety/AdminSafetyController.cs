@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using Wayhunter.Api.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Wayhunter.Api.Contracts;
 using Wayhunter.Api.Extensions;
@@ -13,6 +14,7 @@ namespace Wayhunter.Api.Controllers.Admin.TripSafety;
 public sealed class AdminSafetyController(AdminSafetyMonitoringService monitoring) : ControllerBase
 {
     [HttpGet]
+    [AdminBrowserReadAttribute(AdminBrowserRead.SafetySession)]
     public async Task<IActionResult> Read(Guid tripPlanId, Guid sessionId, CancellationToken ct)
     {
         if (!TrustedIdentityAccessContract.TryResolveUserId(User, out var actor))
