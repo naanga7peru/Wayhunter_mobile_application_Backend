@@ -30,6 +30,52 @@ public sealed class M5DraftDevelopmentApiHttpTests
         _output = output;
 
     [Fact]
+    public async Task Swagger_DeclaresGameDraftRequestHeaders()
+    {
+        using var factory = new DraftApiFactory(
+            "Development", true, true);
+
+        using var client = factory.CreateClient();
+
+        using var response =
+            await client.GetAsync("/swagger/v1/swagger.json");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        using var document = JsonDocument.Parse(
+            await response.Content.ReadAsStringAsync());
+
+        var paths = document.RootElement.GetProperty("paths");
+
+        var create = paths
+            .GetProperty("/api/mobile/games/drafts")
+            .GetProperty("post");
+
+        var createHeader = Assert.Single(
+            create.GetProperty("parameters").EnumerateArray(),
+            p => p.GetProperty("name").GetString()
+                == "Idempotency-Key");
+
+        Assert.Equal("header",
+            createHeader.GetProperty("in").GetString());
+
+        Assert.True(
+            createHeader.GetProperty("required").GetBoolean());
+
+        var update = paths
+            .GetProperty("/api/mobile/games/drafts/{gameId}")
+            .GetProperty("put");
+
+        var updateHeader = Assert.Single(
+            update.GetProperty("parameters").EnumerateArray(),
+            p => p.GetProperty("name").GetString()
+                == "If-Match");
+
+        Assert.Equal("header",
+            updateHeader.GetProperty("in").GetString());
+    }
+
+    [Fact]
     public async Task DevelopmentFlag_ExposesSecureOwnerScopedDraftCrud()
     {
         using var factory = new DraftApiFactory("Development", true);
