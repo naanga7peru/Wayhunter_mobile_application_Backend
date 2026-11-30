@@ -156,7 +156,86 @@ public sealed class SqlCoinRewardConcurrencyTests
             .Where(x => x.UserId == userId)
             .ExecuteDeleteAsync();
     }
+    [M6SqlIntegrationFact]
+    public async Task Outbox_CanClaimNextReward_AfterSerializableGrant()
+    {
+        string userId = await CreateUserAsync();
 
+        try
+        {
+            await using var db = CreateContext();
+
+            await db.Database.OpenConnectionAsync();
+
+            var outbox = new SqlCoinRewardOutboxStore(db);
+            var grantStore = new SqlCoinRewardGrantStore(db);
+
+            var welcome = CreateReward(
+                userId,
+                CoinRewardType.WelcomeVerified,
+                userId);
+
+            var gameReward = CreateReward(
+                userId,
+                CoinRewardType.GameCreatorApproved,
+                Guid.NewGuid().ToString("D"));
+
+            var now = DateTimeOffset.UtcNow;
+
+            Assert.True(await outbox.EnqueueIfMissingAsync(
+                welcome, now.AddSeconds(-2)));
+
+            Assert.True(await outbox.EnqueueIfMissingAsync(
+                gameReward, now.AddSeconds(-1)));
+
+            var first = await outbox.TryClaimNextDueAsync(
+                now, TimeSpan.FromMinutes(5));
+
+            Assert.NotNull(first);
+            Assert.Equal(welcome.EventId, first.Reward.EventId);
+
+            Assert.True(await grantStore.TryGrantOnceAsync(
+                first.Reward));
+
+            await outbox.MarkDeliveredAsync(
+                first.OutboxId,
+                first.ClaimToken,
+                now);
+
+            var second = await outbox.TryClaimNextDueAsync(
+                now, TimeSpan.FromMinutes(5));
+
+            Assert.NotNull(second);
+            Assert.Equal(gameReward.EventId, second.Reward.EventId);
+
+            Assert.True(await grantStore.TryGrantOnceAsync(
+                second.Reward));
+
+            await outbox.MarkDeliveredAsync(
+                second.OutboxId,
+                second.ClaimToken,
+                now);
+
+            var wallet = await db.CoinWallets
+                .AsNoTracking()
+                .SingleAsync(x => x.UserId == userId);
+
+            Assert.Equal(200L, wallet.PostedCoins);
+
+            Assert.Equal(2, await db.CoinLedgerEntries
+                .CountAsync(x => x.WalletId == wallet.Id));
+        }
+        finally
+        {
+            await using var cleanupDb = CreateContext();
+
+            await cleanupDb.CoinRewardOutbox
+                .Where(x => x.RecipientUserId == userId)
+                .ExecuteDeleteAsync();
+
+            await CleanupAsync(userId);
+        }
+    }
     [M6SqlIntegrationFact]
     public async Task SameRewardTwice_CreditsOnlyOnce()
     {
