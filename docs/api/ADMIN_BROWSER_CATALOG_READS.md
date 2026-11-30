@@ -56,4 +56,19 @@ The test writes uniquely identified fixtures and audits to that catalog.
 
 The Users projection contains identifier, display name, status, verification and creation time. The Places projection contains the name, district and publication state. Games exposes the creation submission and a review flag, while the legacy review controller stays feature-gated. Notification reads use the existing same-actor SQL summary and do not start a delivery worker. Settings projects timestamps and action labels from existing voucher stock read audits.
 
-The Trips directory and Group Trip session workflow in the older implementation require the separate trip and safety audit schema and procedures. The current disposable catalog lacks dbo.AdminTripReadAudit, dbo.AdminSafetyReadAudit and the associated operator/runtime procedure grants. Reconciliation of that schema with AdminBrowserReadGrants and verification of audit failure closure are required before those browser rights can be activated. Settings configuration administration, session inventory, general audit searching and Games proof review require separate protected projections.
+Settings configuration administration, session inventory, general audit searching and Games proof review require separate protected projections.
+
+## Audited Trip and Group Trip reads
+
+| GET | Browser permission | Resource grants |
+| --- | --- | --- |
+| /api/admin/trips | trips.directory.read | exact trip |
+| /api/admin/trips?tripId={tripId} | trips.directory.read | exact requested trip |
+| /api/admin/safety/sessions | group-trips.safety.read | exact trip and its exact tripSession |
+| /api/admin/safety/trips/{tripPlanId}/sessions/{sessionId} | group-trips.safety.read | exact trip and exact session belonging to it |
+
+Apply the isolated schema script `src/Wayhunter.Infrastructure/Persistence/Migrations/AdminAuditedTripReads.sql` with `sqlcmd -b -I` after checking the target database and confirming the existing browser grants and trip tables. The script installs the two audit tables, the two read procedures and the `WayhunterAdminTripReadRuntime` database role. It leaves EF entity tables and the migration snapshot untouched. Assign only the trusted application principal to the new role after review. The role grants EXECUTE on these procedures and denies direct audit-table access. The application still needs its existing identity and browser-session permissions.
+
+Enable `AdminBrowserAuth:EnableAuditedTripReads` alongside the existing catalog flag only after schema and role verification. A disabled feature or missing procedure withholds the response. Within the browser middleware's serializable transaction, the procedures recheck non-revoked, unexpired exact grants, filter before totals and pagination, and persist audit rows for the records actually returned. The buffered result is sent only after transaction commit. The procedures trust the application principal to bind the verified actor from the authenticated cookie.
+
+Trips return planned calendar dates and stop counts. The current Trips mapping has no creation timestamp. Group Trips return session timestamps, status, and a count of active trip memberships, which is distinct from attendance. Both projections omit identities, invitation data, and coordinates. Historical tracks, destinations, participant identities, and raw evidence require separate approved visibility contracts.
