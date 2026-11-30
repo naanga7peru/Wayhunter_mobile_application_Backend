@@ -86,3 +86,38 @@ point to `(localdb)\WayhunterADM01Private` and the exact disposable catalog
 `Wayhunter_Test_AdminBrowserCatalog_Admin7`, with Windows Integrated Security.
 The analytics route withholds its response before opening SQL if the environment or
 target fails validation. Browser cookie, exact origin, and active Admin checks apply.
+
+## ADM-02 audited planned trips
+
+`GET /api/admin/dashboard/planned-trips?days=90&window=upcoming` accepts exactly
+one `days` (7, 30, 90) and one `window` (upcoming or previous). Upcoming starts
+at the current UTC date. Previous ends before that date. Date windows include
+their start and exclude their end, and one bucket represents one calendar day.
+Counts include saved draft plans at their actual `Trips.StartDate`. Cancelled
+and unknown statuses are excluded. This series represents planned start dates.
+
+The development target and configuration are the same as for registration
+analytics. Enable the existing audited-trip switch and install
+`AdminAuditedPlannedTripAnalytics.sql` with `sqlcmd -b -I`, the exact private
+instance and catalog, and `-v ExpectedInstance=...` from that instance's
+verified pipe name. The script adds only the procedure and its EXECUTE grant
+on the existing runtime role. Removing the new procedure after disabling use
+of the endpoint reverses the DDL. Retain successfully committed audit rows.
+
+The browser middleware checks HTTPS origin, session cookie and active Admin
+role. The procedure locks and rechecks the actor's exact trip grants and writes
+one existing `ListTrips` audit row per counted trip. The middleware sends only
+calendar buckets and counts after the serializable transaction commits.
+The endpoint denies actors without scope, returns zeros for an empty authorized
+window, and withholds analytics when required auditing fails.
+Run `tests/VerifyAdminAuditedPlannedTripAnalytics.ps1 -Actor <demo Admin GUID>`
+against idle development clients. Its working grant changes and audit rows
+are rolled back.
+
+District activity remains gated. The Trips schema and domain object lack a
+canonical trip-level district. Hunter evidence and published places, campaign
+targets and notification audiences describe different entities. A future
+approved projection needs a defined authoritative business source, canonical
+district codes and a missing-data policy. District reporting also requires
+fixed non-overlapping windows, suppression below five, complementary
+suppression, and rejection of every filter or total that enables reconstruction.
