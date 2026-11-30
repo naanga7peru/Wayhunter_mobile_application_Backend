@@ -4,7 +4,8 @@ public enum AdminBrowserRead
 {
     Hazards, Hazard, Merchants, MerchantOffers, VoucherStock, Campaigns, Campaign, Sponsors,
     HunterQueue, Advertisements, Advertisement, CoinOperations, CoinRules, CoinReconciliation, RedemptionQueue,
-    Users, Places, Place, GameQueue, NotificationHistory, NotificationSummary, OwnAudit, DashboardRegistrations, DashboardPlannedTrips, Trips, SafetySessions, SafetySession
+    Users, Places, Place, GameQueue, NotificationHistory, NotificationSummary, OwnAudit, DashboardRegistrations, DashboardPlannedTrips, Trips, SafetySessions, SafetySession,
+    DashboardTripActivityByDistrict
 }
 
 [AttributeUsage(AttributeTargets.Method)]
