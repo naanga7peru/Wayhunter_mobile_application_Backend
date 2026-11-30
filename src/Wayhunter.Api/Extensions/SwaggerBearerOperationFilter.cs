@@ -13,6 +13,41 @@ public sealed class SwaggerBearerOperationFilter : IOperationFilter
     public void Apply(OpenApiOperation operation, OperationFilterContext context)
     {
         var action = context.ApiDescription.ActionDescriptor;
+        if (action is Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor controller &&
+    controller.ControllerTypeInfo.AsType() == typeof(GameDraftsController))
+        {
+            operation.Parameters ??= [];
+
+            if (controller.ActionName == nameof(GameDraftsController.Create))
+            {
+                operation.Parameters.Add(new OpenApiParameter
+                {
+                    Name = "Idempotency-Key",
+                    In = ParameterLocation.Header,
+                    Required = true,
+                    Description = "Unique key for game draft creation.",
+                    Schema = new OpenApiSchema
+                    {
+                        Type = JsonSchemaType.String
+                    }
+                });
+            }
+
+            if (controller.ActionName == nameof(GameDraftsController.Update))
+            {
+                operation.Parameters.Add(new OpenApiParameter
+                {
+                    Name = "If-Match",
+                    In = ParameterLocation.Header,
+                    Required = false,
+                    Description = "Current draft revision. Required for SQL-backed drafts.",
+                    Schema = new OpenApiSchema
+                    {
+                        Type = JsonSchemaType.String
+                    }
+                });
+            }
+        }
         var usesGameDraftFilter = action.FilterDescriptors.Any(descriptor =>
             descriptor.Filter is ServiceFilterAttribute filter &&
             filter.ServiceType == typeof(GameDraftAuthenticationFilter));
