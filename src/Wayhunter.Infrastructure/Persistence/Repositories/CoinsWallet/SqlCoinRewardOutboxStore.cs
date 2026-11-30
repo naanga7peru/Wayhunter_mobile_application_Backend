@@ -214,16 +214,29 @@ public sealed class SqlCoinRewardOutboxStore
 
         try
         {
-            await using var command =
-                new SqlCommand(sql, connection);
+            var existingTransaction = _db.Database.CurrentTransaction;
 
-            if (_db.Database.CurrentTransaction is
-                IDbContextTransaction transaction)
+            // READPAST requires compatible isolation. A previous reward
+            // grant may have left this SQL session at Serializable.
+            await using var ownedTransaction =
+                existingTransaction is null
+                    ? (SqlTransaction)await connection.BeginTransactionAsync(
+                        IsolationLevel.RepeatableRead,
+                        cancellationToken)
+                    : null;
+
+            var transaction = ownedTransaction ??
+                (SqlTransaction)existingTransaction!.GetDbTransaction();
+
+            if (transaction.IsolationLevel is not
+                (IsolationLevel.ReadCommitted or IsolationLevel.RepeatableRead))
             {
-                command.Transaction =
-                    (SqlTransaction)transaction
-                        .GetDbTransaction();
+                throw new InvalidOperationException(
+                    "Reward outbox claim requires a compatible isolation level.");
             }
+
+            await using var command =
+                new SqlCommand(sql, connection, transaction);
 
             command.Parameters.Add(
                 new SqlParameter(
@@ -246,42 +259,48 @@ public sealed class SqlCoinRewardOutboxStore
                     Value = claimToken
                 });
 
-            await using var reader =
-                await command.ExecuteReaderAsync(
-                    cancellationToken);
+            ClaimedCoinRewardOutboxItem? result = null;
 
-            if (!await reader.ReadAsync(
-                cancellationToken))
+            await using (var reader =
+                await command.ExecuteReaderAsync(cancellationToken))
             {
-                return null;
+                if (await reader.ReadAsync(cancellationToken))
+                {
+                    var reward = new CoinRewardGrantRequest(
+                        EventId: reader.GetGuid(0),
+                        RewardType:
+                            (CoinRewardType)reader.GetInt32(3),
+                        SourceRecordId: reader.GetString(4),
+                        RecipientUserId: reader.GetString(5),
+                        CoinsAmount: reader.GetInt32(6),
+                        EligibilityConfirmedAtUtc:
+                            reader.GetDateTimeOffset(7),
+                        CorrelationId: reader.GetGuid(8),
+                        RuleVersion: reader.GetString(9),
+                        ApprovalRecordId:
+                            reader.IsDBNull(10)
+                                ? null
+                                : reader.GetString(10),
+                        GameAttemptId:
+                            reader.IsDBNull(11)
+                                ? null
+                                : reader.GetString(11)
+                    );
+
+                    result = new ClaimedCoinRewardOutboxItem(
+                        OutboxId: reader.GetGuid(0),
+                        ClaimToken: reader.GetString(1),
+                        Reward: reward,
+                        AttemptNumber: reader.GetInt32(2));
+                }
             }
 
-            var reward = new CoinRewardGrantRequest(
-                EventId: reader.GetGuid(0),
-                RewardType:
-                    (CoinRewardType)reader.GetInt32(3),
-                SourceRecordId: reader.GetString(4),
-                RecipientUserId: reader.GetString(5),
-                CoinsAmount: reader.GetInt32(6),
-                EligibilityConfirmedAtUtc:
-                    reader.GetDateTimeOffset(7),
-                CorrelationId: reader.GetGuid(8),
-                RuleVersion: reader.GetString(9),
-                ApprovalRecordId:
-                    reader.IsDBNull(10)
-                        ? null
-                        : reader.GetString(10),
-                GameAttemptId:
-                    reader.IsDBNull(11)
-                        ? null
-                        : reader.GetString(11)
-            );
+            if (ownedTransaction is not null)
+            {
+                await ownedTransaction.CommitAsync(cancellationToken);
+            }
 
-            return new ClaimedCoinRewardOutboxItem(
-                OutboxId: reader.GetGuid(0),
-                ClaimToken: reader.GetString(1),
-                Reward: reward,
-                AttemptNumber: reader.GetInt32(2));
+            return result;
         }
         finally
         {
