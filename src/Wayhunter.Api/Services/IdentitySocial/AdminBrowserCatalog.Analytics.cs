@@ -1,3 +1,4 @@
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 
 namespace Wayhunter.Api.Services.IdentitySocial;
@@ -7,18 +8,9 @@ internal sealed partial class AdminBrowserCatalog
     private async Task<IResult> ReadDashboardRegistrationsAsync(
         HttpContext http, IQueryable<Guid> allowed, DateTimeOffset now, CancellationToken ct)
     {
-        var connection = new Microsoft.Data.SqlClient.SqlConnectionStringBuilder(Db.Database.GetConnectionString());
-        if (!http.RequestServices.GetRequiredService<IHostEnvironment>().IsDevelopment() ||
-            !string.Equals(connection.DataSource, @"(localdb)\MSSQLLocalDB", StringComparison.OrdinalIgnoreCase) ||
-            !connection.InitialCatalog.StartsWith("Wayhunter_Test_", StringComparison.Ordinal) ||
-            !connection.IntegratedSecurity || !string.IsNullOrEmpty(connection.AttachDBFilename))
-            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
-
-        var input = http.Request.Query["days"];
-        if (input.Count != 1 || input[0] is not ("7" or "30" or "90"))
+        if (!TryRegistrationDays(http.Request.Query["days"], out var days))
             return Results.BadRequest();
 
-        var days = int.Parse(input[0]!);
         var start = new DateTimeOffset(now.UtcDateTime.Date.AddDays(1 - days), TimeSpan.Zero);
         var userIds = allowed.Select(id => id.ToString());
         var counts = await Db.Users.AsNoTracking()
@@ -28,12 +20,44 @@ internal sealed partial class AdminBrowserCatalog
             .Select(group => new { Day = group.Key, Count = group.Count() })
             .ToDictionaryAsync(row => row.Day, row => row.Count, ct);
 
-        var points = Enumerable.Range(0, days).Select(day => new RegistrationBucket(
-            DateOnly.FromDateTime(start.UtcDateTime.AddDays(day)), counts.GetValueOrDefault(day))).ToArray();
-
-        return Results.Ok(new DashboardRegistrations(points));
+        return Results.Ok(CreateRegistrationSeries(start, days, counts));
     }
 
-    private sealed record RegistrationBucket(DateOnly DateUtc, int Count);
-    private sealed record DashboardRegistrations(RegistrationBucket[] Points);
+    internal static bool IsAllowedRegistrationDatabase(string? connectionString, string? instance)
+    {
+        const string authorizedInstance = "WayhunterADM01Private";
+        if (!string.Equals(instance, authorizedInstance, StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(connectionString))
+            return false;
+
+        try
+        {
+            var connection = new SqlConnectionStringBuilder(connectionString);
+            return string.Equals(connection.DataSource, @"(localdb)\" + instance, StringComparison.OrdinalIgnoreCase) &&
+                connection.InitialCatalog == "Wayhunter_Test_AdminBrowserCatalog_Admin7" &&
+                connection.IntegratedSecurity &&
+                connection.Keys.Cast<string>().Where(connection.ShouldSerialize).All(key => key is
+                    "Data Source" or "Initial Catalog" or "Integrated Security" or "Encrypt" or
+                    "Trust Server Certificate" or "Connect Timeout" or "Application Name" or
+                    "Multiple Active Result Sets");
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    internal static bool TryRegistrationDays(Microsoft.Extensions.Primitives.StringValues input, out int days)
+    {
+        days = input.Count == 1 ? input[0] switch { "7" => 7, "30" => 30, "90" => 90, _ => 0 } : 0;
+        return days != 0;
+    }
+
+    internal static DashboardRegistrations CreateRegistrationSeries(
+        DateTimeOffset start, int days, IReadOnlyDictionary<int, int> counts) =>
+        new(Enumerable.Range(0, days).Select(day => new RegistrationBucket(
+            DateOnly.FromDateTime(start.UtcDateTime.AddDays(day)), counts.GetValueOrDefault(day))).ToArray());
+
+    internal sealed record RegistrationBucket(DateOnly DateUtc, int Count);
+    internal sealed record DashboardRegistrations(RegistrationBucket[] Points);
 }

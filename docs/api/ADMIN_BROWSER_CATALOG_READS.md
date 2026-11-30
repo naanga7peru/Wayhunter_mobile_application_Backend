@@ -72,3 +72,17 @@ Apply the isolated schema script `src/Wayhunter.Infrastructure/Persistence/Migra
 Enable `AdminBrowserAuth:EnableAuditedTripReads` alongside the existing catalog flag only after schema and role verification. A disabled feature or missing procedure withholds the response. Within the browser middleware's serializable transaction, the procedures recheck non-revoked, unexpired exact grants, filter before totals and pagination, and persist audit rows for the records actually returned. The buffered result is sent only after transaction commit. The procedures trust the application principal to bind the verified actor from the authenticated cookie.
 
 Trips return planned calendar dates and stop counts. The current Trips mapping has no creation timestamp. Group Trips return session timestamps, status, and a count of active trip memberships, which is distinct from attendance. Both projections omit identities, invitation data, and coordinates. Historical tracks, destinations, participant identities, and raw evidence require separate approved visibility contracts.
+
+## ADM-02 registration analytics
+
+`GET /api/admin/dashboard/registrations?days=7` returns daily UTC counts for accounts
+covered by the browser Admin's active exact `users.directory.read` grants.
+Pass exactly one `days` parameter with a value of `7`, `30`, or `90`.
+An authorized range without registrations contains zero-count buckets.
+
+The development server requires `AdminBrowserAuth:DashboardAnalyticsLocalDbInstance`
+to be set to `WayhunterADM01Private`. Its existing shared DbContext connection must
+point to `(localdb)\WayhunterADM01Private` and the exact disposable catalog
+`Wayhunter_Test_AdminBrowserCatalog_Admin7`, with Windows Integrated Security.
+The analytics route withholds its response before opening SQL if the environment or
+target fails validation. Browser cookie, exact origin, and active Admin checks apply.

@@ -85,6 +85,15 @@ public static class AdminBrowserAuthentication
             }
 
             var db = http.RequestServices.GetRequiredService<WayhunterSharedDbContext>();
+            if (operation.Operation == AdminBrowserRead.DashboardRegistrations &&
+                (!app.Environment.IsDevelopment() || !db.Database.IsSqlServer() ||
+                    !AdminBrowserCatalog.IsAllowedRegistrationDatabase(db.Database.GetConnectionString(),
+                        app.Configuration["AdminBrowserAuth:DashboardAnalyticsLocalDbInstance"])))
+            {
+                await Error(http, 503, "ADMIN_UNAVAILABLE", "Registration analytics is unavailable.").ExecuteAsync(http);
+                return;
+            }
+
             if (!db.Database.IsSqlServer())
             {
                 await Error(http, 503, "ADMIN_UNAVAILABLE", "The Admin service is unavailable.").ExecuteAsync(http);
