@@ -114,6 +114,7 @@ public sealed class AddTripStopService
             trip.Headcount,
             stops)
         {
+            PrimaryDistrictCode = trip.PrimaryDistrictCode,
             RowVersion = trip.RowVersion.ToArray()
         };
     }

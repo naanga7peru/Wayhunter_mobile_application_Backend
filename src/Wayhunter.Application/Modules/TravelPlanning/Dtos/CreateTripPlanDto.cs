@@ -14,6 +14,8 @@ public sealed record CreateTripPlanDto(
     int Headcount
 )
 {
+    public string? PrimaryDistrictCode { get; init; }
+
     // Ordered stops explicitly selected by the traveler after reviewing the proposal.
     public IReadOnlyList<InitialTripStopDto?>? InitialStops { get; init; }
 }

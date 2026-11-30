@@ -41,6 +41,12 @@ public sealed class TripPlanConfiguration
 
         builder.HasIndex(trip => trip.OwnerUserId);
 
+        builder.Property(trip => trip.PrimaryDistrictCode)
+            .HasColumnType("varchar(5)").UseCollation("Latin1_General_100_BIN2");
+        builder.HasOne<TravelDistrictReference>().WithMany()
+            .HasForeignKey(trip => trip.PrimaryDistrictCode)
+            .OnDelete(DeleteBehavior.NoAction);
+
         // M1 -> M2 Foreign Key
         // Users.UserId -> Trips.OwnerUserId
         // Proposed: requires M1 and DB Coordinator approval.
@@ -102,5 +108,18 @@ public sealed class TripPlanConfiguration
         builder.Navigation(trip => trip.Stops)
             .UsePropertyAccessMode(
                 PropertyAccessMode.Field);
+    }
+}
+
+public sealed class TravelDistrictReferenceConfiguration : IEntityTypeConfiguration<TravelDistrictReference>
+{
+    public void Configure(EntityTypeBuilder<TravelDistrictReference> builder)
+    {
+        builder.ToTable("TravelDistrictReference");
+        builder.HasKey(district => district.DistrictCode);
+        builder.Property(district => district.DistrictCode)
+            .HasColumnType("varchar(5)").UseCollation("Latin1_General_100_BIN2");
+        builder.Property(district => district.DistrictName).HasMaxLength(100);
+        builder.Property(district => district.ReferenceVersion).HasMaxLength(32);
     }
 }

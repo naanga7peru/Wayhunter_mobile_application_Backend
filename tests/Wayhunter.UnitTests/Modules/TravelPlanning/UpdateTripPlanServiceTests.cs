@@ -63,6 +63,32 @@ public sealed class UpdateTripPlanServiceTests
     }
 
     [Fact]
+    public async Task UpdateDistrictPreservesOmissionAndClearsExplicitNull()
+    {
+        var repository = new FakeTripPlanRepository();
+        var trip = CreateTrip();
+        trip.SetPrimaryDistrict("LK-41");
+        await repository.AddAsync(trip);
+        var service = new UpdateTripPlanService(repository);
+        var options = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var json = System.Text.Json.JsonSerializer.Serialize(ValidRequest(), options);
+        var omittedJson = System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject();
+        Assert.True(omittedJson.Remove("primaryDistrictCode"));
+        var omitted = System.Text.Json.JsonSerializer.Deserialize<UpdateTripPlanDto>(omittedJson.ToJsonString(), options)!;
+        var cleared = System.Text.Json.JsonSerializer.Deserialize<UpdateTripPlanDto>(json, options)!;
+
+        Assert.False(omitted.HasPrimaryDistrictCode);
+        Assert.True(cleared.HasPrimaryDistrictCode);
+        Assert.Equal("LK-41", (await service.UpdateAsync(trip.Id, omitted, "user-001"))!.PrimaryDistrictCode);
+        Assert.Null((await service.UpdateAsync(trip.Id, cleared, "user-001"))!.PrimaryDistrictCode);
+        Assert.Equal("LK-11", (await service.UpdateAsync(trip.Id,
+            ValidRequest() with { PrimaryDistrictCode = "LK-11" }, "user-001"))!.PrimaryDistrictCode);
+        await Assert.ThrowsAsync<ArgumentException>(() => service.UpdateAsync(trip.Id,
+            ValidRequest() with { PrimaryDistrictCode = "lk-11" }, "user-001"));
+        Assert.Equal("LK-11", trip.PrimaryDistrictCode);
+    }
+
+    [Fact]
     public async Task Update_ValidOwnerAndRowVersion_ShouldUpdateTrip()
     {
         var repository = new FakeTripPlanRepository();

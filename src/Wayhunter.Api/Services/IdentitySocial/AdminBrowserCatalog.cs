@@ -62,6 +62,9 @@ internal sealed partial class AdminBrowserCatalog(WayhunterSharedDbContext db, I
         if (operation == AdminBrowserRead.DashboardPlannedTrips)
             return await ReadPlannedTripCountsAsync(http, actor, ct);
 
+        if (operation == AdminBrowserRead.DashboardTripActivityByDistrict)
+            return await ReadTripActivityByDistrictAsync(http, actor, now, ct);
+
         var tripRead = await ReadAuditedTripsAsync(http, operation, actor, ct);
         if (tripRead is not null)
             return tripRead;

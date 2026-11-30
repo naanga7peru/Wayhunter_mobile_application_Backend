@@ -155,6 +155,7 @@ public sealed class ReorderTripStopsService
             updatedTrip.Headcount,
             stops)
         {
+            PrimaryDistrictCode = updatedTrip.PrimaryDistrictCode,
             RowVersion = updatedTrip.RowVersion.ToArray()
         };
     }
