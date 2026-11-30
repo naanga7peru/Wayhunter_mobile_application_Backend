@@ -21,6 +21,7 @@ public sealed class SampleVoucherAdminController : ControllerBase
     }
 
     [HttpGet("requests")]
+    [AdminBrowserReadAttribute(AdminBrowserRead.RedemptionQueue)]
     public async Task<ActionResult<SampleVoucherAdminQueueResponse>>
         GetQueue(
             [FromQuery] int page = 1,

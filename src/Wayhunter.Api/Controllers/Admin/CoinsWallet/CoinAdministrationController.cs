@@ -31,16 +31,19 @@ public sealed class CoinAdministrationController : ControllerBase
         _service.CreateRuleVersionAsync(User, request, cancellationToken));
 
     [HttpGet("rule-versions")]
+    [AdminBrowserReadAttribute(AdminBrowserRead.CoinRules)]
     public Task<ActionResult<IReadOnlyList<CoinRuleVersionResponse>>>
         GetRuleVersions(CancellationToken cancellationToken) => Execute(() =>
             _service.GetRuleVersionsAsync(User, cancellationToken));
 
     [HttpGet("reports/operations")]
+    [AdminBrowserReadAttribute(AdminBrowserRead.CoinOperations)]
     public Task<ActionResult<CoinOperationsReport>> GetOperationsReport(
         CancellationToken cancellationToken) => Execute(() =>
             _service.GetOperationsReportAsync(User, cancellationToken));
 
     [HttpGet("reports/reconciliation")]
+    [AdminBrowserReadAttribute(AdminBrowserRead.CoinReconciliation)]
     public Task<ActionResult<CoinReconciliationReport>> GetReconciliationReport(
         CancellationToken cancellationToken) => Execute(() =>
             _service.GetReconciliationReportAsync(User, cancellationToken));

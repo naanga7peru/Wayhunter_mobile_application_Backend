@@ -175,6 +175,63 @@ public sealed class AdminBrowserCatalogReadSqlTests
         Assert.Equal(HttpStatusCode.OK, sponsorsStillAllowed.StatusCode);
     }
 
+    [AdminBrowserCatalogSqlFact]
+    public async Task ExtendedCatalogReadsRequireExactGrantsAndRedactBrowserFields()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        var routes = new[]
+        {
+            "/api/admin/hunter/submissions", "/api/admin/advertisements",
+            "/api/admin/coins-wallet/reports/operations", "/api/admin/coins-wallet/rule-versions",
+            "/api/admin/coins-wallet/reports/reconciliation", "/api/admin/coins-wallet/vouchers/requests"
+        };
+        foreach (var route in routes)
+        {
+            using var denied = await fixture.Client.GetAsync(route);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+
+        var hunter = new Wayhunter.Domain.Modules.HunterPlaces.Entities.HunterSubmission
+        {
+            UserId = fixture.Admin.UserId, UserNameSnapshot = "Private fixture owner", PlaceName = "Granted fixture",
+            District = "Jaffna", Latitude = 9, Longitude = 80, Description = "private fixture description",
+            Status = Wayhunter.Domain.Modules.HunterPlaces.Enums.HunterSubmissionStatus.PendingReview,
+            CreatedAtUtc = fixture.Now.AddMinutes(-1), SubmittedAtUtc = fixture.Now
+        };
+        fixture.Db.HunterSubmissions.Add(hunter);
+        var grant = fixture.Grant("hunter.verification.read", "hunterSubmission", hunter.Id);
+        fixture.Db.AddRange(grant, fixture.Grant("coins.reports.read", "module", Guid.Empty),
+            fixture.Grant("advertisements.read", "advertisement", Guid.NewGuid()),
+            fixture.Grant("redemptions.queue.read", "voucherRequest", Guid.NewGuid()));
+        await fixture.Db.SaveChangesAsync();
+
+        foreach (var route in routes)
+        {
+            using var allowed = await fixture.Client.GetAsync(route);
+            Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
+        }
+
+        using var response = await fixture.Client.GetAsync(routes[0]);
+        var json = await response.Content.ReadAsStringAsync();
+        Assert.Contains(hunter.Id.ToString("D"), json);
+        Assert.DoesNotContain("private fixture", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("latitude", json, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("userId", json, StringComparison.OrdinalIgnoreCase);
+        using var outside = await fixture.Client.GetAsync(routes[1] + "/" + Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.NotFound, outside.StatusCode);
+
+        grant.RevokedAtUtc = DateTimeOffset.UtcNow;
+        await fixture.Db.SaveChangesAsync();
+        using var revoked = await fixture.Client.GetAsync(routes[0]);
+        Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
+
+        var role = await fixture.Db.UserRoleAssignments.SingleAsync(x => x.UserId == fixture.Admin.UserId);
+        role.RevokeTrusted(DateTimeOffset.UtcNow, null);
+        await fixture.Db.SaveChangesAsync();
+        using var revokedRole = await fixture.Client.GetAsync(routes[1]);
+        Assert.Equal(HttpStatusCode.Forbidden, revokedRole.StatusCode);
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         private readonly WebApplicationFactory<Program> _factory;
