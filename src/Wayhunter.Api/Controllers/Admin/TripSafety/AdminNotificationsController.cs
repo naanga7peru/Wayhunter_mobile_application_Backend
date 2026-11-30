@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using Wayhunter.Api.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Wayhunter.Api.Controllers.Mobile.TripSafety;
 using Wayhunter.Api.Extensions;
@@ -28,7 +29,12 @@ public sealed class AdminNotificationsController(NotificationComposerService com
         RunAsync(async actor => await composer.CancelAsync(actor, jobId, request.Revision, request.OperationId, ct)
             ? NoContent() : NotFound());
 
+    [HttpGet("schedules")]
+    [AdminBrowserReadAttribute(AdminBrowserRead.NotificationHistory)]
+    public IActionResult History() => Forbid();
+
     [HttpGet("schedules/{jobId:guid}/summary")]
+    [AdminBrowserReadAttribute(AdminBrowserRead.NotificationSummary)]
     public Task<IActionResult> Summary(Guid jobId, CancellationToken ct) => RunAsync(async actor =>
     {
         var summary = await composer.SummaryAsync(actor, jobId, ct);

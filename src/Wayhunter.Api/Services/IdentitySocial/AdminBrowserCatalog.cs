@@ -13,8 +13,10 @@ using Wayhunter.Infrastructure.Persistence.Repositories.CoinsWallet;
 
 namespace Wayhunter.Api.Services.IdentitySocial;
 
-internal sealed class AdminBrowserCatalog(WayhunterSharedDbContext db, IConfiguration configuration)
+internal sealed partial class AdminBrowserCatalog(WayhunterSharedDbContext db, IConfiguration configuration)
 {
+    private WayhunterSharedDbContext Db => db;
+
     internal const string Hazards = "hazards.read";
     internal const string Merchants = "merchants.read";
     internal const string Stock = "vouchers.stock.read";
@@ -43,12 +45,21 @@ internal sealed class AdminBrowserCatalog(WayhunterSharedDbContext db, IConfigur
                 x.Permission == Ads && x.ResourceType == "advertisement" && x.ResourceId != Guid.Empty ||
                 x.Permission == Redemptions && x.ResourceType == "voucherRequest" && x.ResourceId != Guid.Empty ||
                 x.Permission == CoinReports && x.ResourceType == "module" && x.ResourceId == Guid.Empty ||
+                x.Permission == UserDirectory && x.ResourceType == "user" && x.ResourceId != Guid.Empty ||
+                x.Permission == PublishedPlaces && x.ResourceType == "place" && x.ResourceId != Guid.Empty ||
+                x.Permission == GameCreationQueue && x.ResourceType == "game" && x.ResourceId != Guid.Empty ||
+                x.Permission == NotificationReads && x.ResourceType == "notificationJob" && x.ResourceId != Guid.Empty ||
+                x.Permission == OwnAuditReads && x.ResourceType == "module" && x.ResourceId == Guid.Empty ||
                 x.Permission == DashboardOverview && x.ResourceType == "module" && x.ResourceId == Guid.Empty)
             .Select(x => x.Permission).Distinct().ToArrayAsync(ct);
 
     internal async Task<IResult> ReadAsync(
         HttpContext http, AdminBrowserRead operation, string actor, DateTimeOffset now, CancellationToken ct)
     {
+        var directory = await ReadDirectoryAsync(http, operation, actor, now, ct);
+        if (directory is not null)
+            return directory;
+
         string permission = operation switch
         {
             AdminBrowserRead.Hazards or AdminBrowserRead.Hazard => Hazards,
