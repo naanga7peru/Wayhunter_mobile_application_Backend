@@ -121,6 +121,5 @@ public sealed class TravelDistrictReferenceConfiguration : IEntityTypeConfigurat
             .HasColumnType("varchar(5)").UseCollation("Latin1_General_100_BIN2");
         builder.Property(district => district.DistrictName).HasMaxLength(100);
         builder.Property(district => district.ReferenceVersion).HasMaxLength(32);
-        builder.HasData(TravelDistrictReference.All);
     }
 }

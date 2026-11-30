@@ -1,6 +1,10 @@
 namespace Wayhunter.Domain.Modules.TravelPlanning.Entities;
 
-public sealed record TravelDistrictReference(string DistrictCode, string DistrictName, bool IsActive, string ReferenceVersion)
+public sealed record TravelDistrictReference(
+    [property: System.ComponentModel.DataAnnotations.Key] string DistrictCode,
+    string DistrictName,
+    bool IsActive,
+    string ReferenceVersion)
 {
     public const string Version = "lk-iso-dcs-2024-v1";
 
