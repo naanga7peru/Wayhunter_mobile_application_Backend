@@ -1,3 +1,5 @@
+using Wayhunter.Domain.Modules.CoinsWallet.Entities;
+using Wayhunter.Domain.Modules.HunterPlaces.Enums;
 using Microsoft.EntityFrameworkCore;
 using Wayhunter.Api.Authorization;
 using Wayhunter.Api.Controllers.Admin.TripSafety;
@@ -18,6 +20,10 @@ internal sealed class AdminBrowserCatalog(WayhunterSharedDbContext db, IConfigur
     internal const string Stock = "vouchers.stock.read";
     internal const string Campaigns = "campaigns.read";
     internal const string Sponsors = "sponsors.read";
+    internal const string HunterQueue = "hunter.verification.read";
+    internal const string Ads = "advertisements.read";
+    internal const string CoinReports = "coins.reports.read";
+    internal const string Redemptions = "redemptions.queue.read";
     internal const string DashboardOverview = "dashboard.overview.read";
 
     private IQueryable<AdminBrowserReadGrant> Active(string actor, DateTimeOffset now) =>
@@ -33,6 +39,10 @@ internal sealed class AdminBrowserCatalog(WayhunterSharedDbContext db, IConfigur
                         offer.ResourceId != Guid.Empty) ||
                 x.Permission == Campaigns && x.ResourceType == "campaign" && x.ResourceId != Guid.Empty ||
                 x.Permission == Sponsors && x.ResourceType == "sponsor" && x.ResourceId != Guid.Empty ||
+                x.Permission == HunterQueue && x.ResourceType == "hunterSubmission" && x.ResourceId != Guid.Empty ||
+                x.Permission == Ads && x.ResourceType == "advertisement" && x.ResourceId != Guid.Empty ||
+                x.Permission == Redemptions && x.ResourceType == "voucherRequest" && x.ResourceId != Guid.Empty ||
+                x.Permission == CoinReports && x.ResourceType == "module" && x.ResourceId == Guid.Empty ||
                 x.Permission == DashboardOverview && x.ResourceType == "module" && x.ResourceId == Guid.Empty)
             .Select(x => x.Permission).Distinct().ToArrayAsync(ct);
 
@@ -46,6 +56,10 @@ internal sealed class AdminBrowserCatalog(WayhunterSharedDbContext db, IConfigur
             AdminBrowserRead.VoucherStock => Stock,
             AdminBrowserRead.Campaigns or AdminBrowserRead.Campaign => Campaigns,
             AdminBrowserRead.Sponsors => Sponsors,
+            AdminBrowserRead.HunterQueue => HunterQueue,
+            AdminBrowserRead.Advertisements or AdminBrowserRead.Advertisement => Ads,
+            AdminBrowserRead.CoinOperations or AdminBrowserRead.CoinRules or AdminBrowserRead.CoinReconciliation => CoinReports,
+            AdminBrowserRead.RedemptionQueue => Redemptions,
             _ => throw new ArgumentOutOfRangeException(nameof(operation))
         };
         string resourceType = permission switch
@@ -54,9 +68,39 @@ internal sealed class AdminBrowserCatalog(WayhunterSharedDbContext db, IConfigur
             Merchants => "merchant",
             Stock => "voucherOffer",
             Campaigns => "campaign",
+            HunterQueue => "hunterSubmission",
+            Ads => "advertisement",
+            Redemptions => "voucherRequest",
+            CoinReports => "module",
             _ => "sponsor"
         };
         var grants = Active(actor, now);
+        if (permission == CoinReports)
+        {
+            if (!await grants.AnyAsync(x => x.Permission == CoinReports && x.ResourceType == "module" &&
+                    x.ResourceId == Guid.Empty, ct))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (!RuntimeEnabled(CoinReports))
+                return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+
+            var store = new SqlCoinAdministrationStore(db);
+            if (operation == AdminBrowserRead.CoinOperations)
+                return Results.Ok(await store.GetOperationsReportAsync(ct));
+            if (operation == AdminBrowserRead.CoinRules)
+                return Results.Ok((await store.GetRuleVersionsAsync(ct)).Select(x => new
+                {
+                    x.RuleVersionId, x.VersionCode, x.VoucherCostCoins, x.VoucherReferenceLkr,
+                    x.EffectiveFromUtc, x.EffectiveUntilUtc, x.CreatedAtUtc
+                }).ToArray());
+
+            var report = await store.GetReconciliationReportAsync(now, ct);
+            return Results.Ok(new
+            {
+                report.GeneratedAtUtc,
+                Exceptions = report.Exceptions.Select(x => new { x.Code }).ToArray()
+            });
+        }
+
         var allowed = grants.Where(x => x.Permission == permission && x.ResourceType == resourceType)
             .Select(x => x.ResourceId).Where(id => id != Guid.Empty);
         if (permission == Stock && !await grants.AnyAsync(x => x.Permission == Stock &&
@@ -70,7 +114,7 @@ internal sealed class AdminBrowserCatalog(WayhunterSharedDbContext db, IConfigur
         var page = 1;
         var size = 20;
         if (operation is AdminBrowserRead.Hazards or AdminBrowserRead.Merchants or
-                AdminBrowserRead.MerchantOffers or AdminBrowserRead.VoucherStock or AdminBrowserRead.Campaigns)
+                AdminBrowserRead.MerchantOffers or AdminBrowserRead.VoucherStock or AdminBrowserRead.Campaigns or AdminBrowserRead.RedemptionQueue)
         {
             if (!TryPageValue(http, "page", 1, out page) || !TryPageValue(http, "pageSize", 20, out size) ||
                 page < 1 || size is < 1 or > 100 || (long)(page - 1) * size > int.MaxValue)
@@ -79,6 +123,33 @@ internal sealed class AdminBrowserCatalog(WayhunterSharedDbContext db, IConfigur
 
         switch (operation)
         {
+            case AdminBrowserRead.HunterQueue:
+                return Results.Ok(await db.HunterSubmissions.AsNoTracking()
+                    .Where(x => x.Status == HunterSubmissionStatus.PendingReview && allowed.Contains(x.Id))
+                    .OrderBy(x => x.SubmittedAtUtc).ThenBy(x => x.Id)
+                    .Select(x => new { SubmissionId = x.Id, x.PlaceName, x.District, x.Status, x.CreatedAtUtc, x.SubmittedAtUtc })
+                    .ToArrayAsync(ct));
+            case AdminBrowserRead.Advertisements:
+            case AdminBrowserRead.Advertisement:
+            {
+                var ads = db.Advertisements.AsNoTracking().Where(x => allowed.Contains(x.Id))
+                    .Select(x => new { x.Id, x.Title, x.ImageUrl, x.DestinationUrl, x.StartAtUtc, x.EndAtUtc,
+                        x.IsEnabled, x.Placement, x.Status });
+                if (operation == AdminBrowserRead.Advertisements)
+                    return Results.Ok(await ads.OrderBy(x => x.StartAtUtc).ThenBy(x => x.Id).ToArrayAsync(ct));
+                var id = RouteId(http, "advertisementId");
+                var row = await ads.SingleOrDefaultAsync(x => x.Id == id, ct);
+                return row is null ? Results.NotFound() : Results.Ok(row);
+            }
+            case AdminBrowserRead.RedemptionQueue:
+            {
+                var inventory = db.SampleVoucherInventory.AvailableAt(now);
+                var requests = db.SampleVoucherRedemptionRequests.AsNoTracking()
+                    .Where(x => x.Status == SampleVoucherRequestStatusDraft.Pending && allowed.Contains(x.Id));
+                return await Page(requests.OrderBy(x => x.RequestedAtUtc).ThenBy(x => x.Id)
+                    .Select(x => new { RequestId = x.Id, x.OfferId, x.CostCoins, x.RequestedAtUtc,
+                        AvailableStock = inventory.Count(i => i.OfferId == x.OfferId) }), page, size, ct);
+            }
             case AdminBrowserRead.Hazards:
             {
                 var records = db.HazardReports.AsNoTracking().Where(x => allowed.Contains(x.Id));
@@ -175,6 +246,8 @@ internal sealed class AdminBrowserCatalog(WayhunterSharedDbContext db, IConfigur
 
     private bool RuntimeEnabled(string permission) => permission switch
     {
+        HunterQueue or Ads => true,
+        CoinReports or Redemptions => configuration.GetValue<bool>("CoinsWallet:EnableSqlVoucherRuntime"),
         Hazards => configuration.GetValue<bool>("TripSafety:EnableSqlPersistence"),
         Merchants => configuration.GetValue<bool>("CoinsWallet:EnableAdminMerchantManagement") &&
                      configuration.GetValue<bool>("CoinsWallet:EnableSqlVoucherRuntime"),

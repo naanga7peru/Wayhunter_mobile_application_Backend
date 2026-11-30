@@ -63,6 +63,7 @@ public sealed class AdvertisementsController : ControllerBase
     // ==========================================
 
     [HttpGet]
+    [AdminBrowserReadAttribute(AdminBrowserRead.Advertisements)]
     public async Task<IActionResult> GetAll(
         CancellationToken cancellationToken)
     {
@@ -80,6 +81,7 @@ public sealed class AdvertisementsController : ControllerBase
     // ==========================================
 
     [HttpGet("{advertisementId:guid}")]
+    [AdminBrowserReadAttribute(AdminBrowserRead.Advertisement)]
     public async Task<IActionResult> GetById(
         Guid advertisementId,
         CancellationToken cancellationToken)

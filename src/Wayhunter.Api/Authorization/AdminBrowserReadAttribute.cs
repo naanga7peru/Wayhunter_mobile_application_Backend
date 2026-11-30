@@ -2,7 +2,8 @@ namespace Wayhunter.Api.Authorization;
 
 public enum AdminBrowserRead
 {
-    Hazards, Hazard, Merchants, MerchantOffers, VoucherStock, Campaigns, Campaign, Sponsors
+    Hazards, Hazard, Merchants, MerchantOffers, VoucherStock, Campaigns, Campaign, Sponsors,
+    HunterQueue, Advertisements, Advertisement, CoinOperations, CoinRules, CoinReconciliation, RedemptionQueue
 }
 
 [AttributeUsage(AttributeTargets.Method)]

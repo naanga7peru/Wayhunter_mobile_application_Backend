@@ -18,6 +18,7 @@ public sealed class AdminHunterSubmissionsController : ControllerBase
         _submissions = submissions ?? throw new ArgumentNullException(nameof(submissions));
 
     [HttpGet]
+    [AdminBrowserReadAttribute(AdminBrowserRead.HunterQueue)]
     [ProducesResponseType(typeof(IReadOnlyList<HunterSubmissionResponseDto>), StatusCodes.Status200OK)]
     [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status403Forbidden)]
