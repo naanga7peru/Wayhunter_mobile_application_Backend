@@ -232,6 +232,79 @@ public sealed class AdminBrowserCatalogReadSqlTests
         Assert.Equal(HttpStatusCode.Forbidden, revokedRole.StatusCode);
     }
 
+    [AdminBrowserCatalogSqlFact]
+    public async Task DirectoriesUseExactGrantsAndActorScopesAndDenyRevokedAccess()
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        const string users = "/api/admin/users";
+        const string places = "/api/admin/places/published";
+        const string games = "/api/admin/games/reviews/creation-queue";
+        const string jobs = "/api/admin/notifications/schedules";
+        const string audit = "/api/admin/settings/audit/own";
+        foreach (var path in new[] { users, places, games, jobs, audit })
+        {
+            using var denied = await fixture.Client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        }
+
+        var userGrant = fixture.Grant("users.directory.read", "user", Guid.Parse(fixture.Admin.UserId));
+        var jobId = Guid.NewGuid();
+        fixture.Db.NotificationJobs.Add(new Wayhunter.Infrastructure.Persistence.Models.TripSafety.NotificationJobRow
+        {
+            JobId = jobId, ActorId = fixture.Admin.UserId, Kind = Wayhunter.Application.Modules.TripSafety.Notifications.NotificationJobKind.AdminMessage,
+            State = Wayhunter.Application.Modules.TripSafety.Notifications.NotificationJobState.Cancelled,
+            Revision = 1, DueAtUtc = fixture.Now, Template = Wayhunter.Application.Modules.TripSafety.Notifications.NotificationTemplate.SafetyUpdate,
+            TemplateVersion = 1, AudienceFingerprint = new string('0', 64)
+        });
+        var foreignJobId = Guid.NewGuid();
+        var foreignActor = UserAccount.RegisterPending("Foreign job fixture", $"{foreignJobId:N}@example.test",
+            "fixture-only-no-login", fixture.Now);
+        fixture.Db.Users.Add(foreignActor);
+        fixture.Db.NotificationJobs.Add(new Wayhunter.Infrastructure.Persistence.Models.TripSafety.NotificationJobRow
+        {
+            JobId = foreignJobId, ActorId = foreignActor.UserId,
+            Kind = Wayhunter.Application.Modules.TripSafety.Notifications.NotificationJobKind.AdminMessage,
+            State = Wayhunter.Application.Modules.TripSafety.Notifications.NotificationJobState.Cancelled,
+            Revision = 1, DueAtUtc = fixture.Now, Template = Wayhunter.Application.Modules.TripSafety.Notifications.NotificationTemplate.SafetyUpdate,
+            TemplateVersion = 1, AudienceFingerprint = new string('0', 64)
+        });
+        fixture.Db.AddRange(userGrant, fixture.Grant("places.published.read", "place", Guid.NewGuid()),
+            fixture.Grant("games.creation-queue.read", "game", Guid.NewGuid()),
+            fixture.Grant("notifications.summary.read", "notificationJob", jobId),
+            fixture.Grant("notifications.summary.read", "notificationJob", foreignJobId),
+            fixture.Grant("settings.audit.own.read", "module", Guid.Empty));
+        await fixture.Db.SaveChangesAsync();
+
+        using var directory = await fixture.Client.GetAsync(users);
+        Assert.Equal(HttpStatusCode.OK, directory.StatusCode);
+        using var rows = JsonDocument.Parse(await directory.Content.ReadAsStringAsync());
+        var user = Assert.Single(rows.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal(fixture.Admin.UserId, user.GetProperty("userId").GetString());
+        Assert.True(user.GetProperty("isVerified").GetBoolean());
+        Assert.False(user.TryGetProperty("normalizedEmail", out _));
+        Assert.False(user.TryGetProperty("passwordHash", out _));
+
+        foreach (var path in new[] { places, games, audit })
+        {
+            using var result = await fixture.Client.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        }
+
+        using var history = await fixture.Client.GetAsync(jobs);
+        Assert.Equal(HttpStatusCode.OK, history.StatusCode);
+        using var historyBody = JsonDocument.Parse(await history.Content.ReadAsStringAsync());
+        Assert.Equal(jobId, Assert.Single(historyBody.RootElement.EnumerateArray()).GetProperty("jobId").GetGuid());
+        using var summary = await fixture.Client.GetAsync(jobs + "/" + jobId + "/summary");
+        Assert.Equal(HttpStatusCode.OK, summary.StatusCode);
+        using var foreign = await fixture.Client.GetAsync(jobs + "/" + foreignJobId + "/summary");
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+
+        userGrant.RevokedAtUtc = DateTimeOffset.UtcNow;
+        await fixture.Db.SaveChangesAsync();
+        using var revoked = await fixture.Client.GetAsync(users);
+        Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         private readonly WebApplicationFactory<Program> _factory;

@@ -43,3 +43,17 @@ Wayhunter_Test_AdminBrowserCatalog database on (localdb)\MSSQLLocalDB
 with Windows Integrated Security and the reviewed migrations applied.
 Set WAYHUNTER_ADMIN_BROWSER_TEST_SQL_CONNECTION only for the test run.
 The test writes uniquely identified fixtures and audits to that catalog.
+
+## Scoped administrative directories and own audit
+
+| GET | Browser permission | Required scope |
+| --- | --- | --- |
+| /api/admin/users | users.directory.read | user, exact account GUID |
+| /api/admin/places/published and /{placeId} | places.published.read | place, exact approved Hunter submission with an approval decision |
+| /api/admin/games/reviews/creation-queue | games.creation-queue.read | game, exact pending creation submission |
+| /api/admin/notifications/schedules and /{jobId}/summary | notifications.summary.read | notificationJob, exact job created by the signed-in Admin |
+| /api/admin/settings/audit/own | settings.audit.own.read | Explicit zero-GUID module grant. SQL also filters audit rows to the signed-in actor. |
+
+The Users projection contains identifier, display name, status, verification and creation time. The Places projection contains the name, district and publication state. Games exposes the creation submission and a review flag, while the legacy review controller stays feature-gated. Notification reads use the existing same-actor SQL summary and do not start a delivery worker. Settings projects timestamps and action labels from existing voucher stock read audits.
+
+The Trips directory and Group Trip session workflow in the older implementation require the separate trip and safety audit schema and procedures. The current disposable catalog lacks dbo.AdminTripReadAudit, dbo.AdminSafetyReadAudit and the associated operator/runtime procedure grants. Reconciliation of that schema with AdminBrowserReadGrants and verification of audit failure closure are required before those browser rights can be activated. Settings configuration administration, session inventory, general audit searching and Games proof review require separate protected projections.

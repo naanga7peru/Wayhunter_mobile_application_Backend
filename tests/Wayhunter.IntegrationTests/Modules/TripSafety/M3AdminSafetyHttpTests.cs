@@ -112,7 +112,8 @@ public sealed class M3AdminSafetyHttpTests
     [Fact]
     public async Task RepositoryHostHasNoMonitoringActivationDependencies()
     {
-        using var host = new WebApplicationFactory<Program>();
+        using var host = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.UseSetting("Identity:EnableSharedAuthentication", "false"));
         using var scope = host.Services.CreateScope();
         var services = scope.ServiceProvider;
         Assert.Null(services.GetService<TrustedAdministratorRoleResolutionService>());

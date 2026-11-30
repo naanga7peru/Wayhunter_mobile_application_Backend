@@ -238,6 +238,12 @@ public sealed class EfNotificationWorkflowStore(IDbContextFactory<WayhunterShare
     public async Task<NotificationDeliverySummary?> ReadSummaryAsync(string actorId, Guid jobId, CancellationToken ct)
     {
         await using var db = await OpenAsync(ct);
+        return await ReadAdminSummaryAsync(db, actorId, jobId, ct);
+    }
+
+    public static async Task<NotificationDeliverySummary?> ReadAdminSummaryAsync(
+        WayhunterSharedDbContext db, string actorId, Guid jobId, CancellationToken ct)
+    {
         if (!await db.NotificationJobs.AnyAsync(x => x.JobId == jobId && x.ActorId == actorId &&
             x.Kind == NotificationJobKind.AdminMessage, ct))
             return null;
