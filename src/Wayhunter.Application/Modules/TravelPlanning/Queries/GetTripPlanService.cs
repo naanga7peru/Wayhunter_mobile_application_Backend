@@ -100,6 +100,7 @@ public sealed class GetTripPlanService
             trip.Headcount,
             stops)
         {
+            PrimaryDistrictCode = trip.PrimaryDistrictCode,
             RowVersion = trip.RowVersion.ToArray()
         };
     }

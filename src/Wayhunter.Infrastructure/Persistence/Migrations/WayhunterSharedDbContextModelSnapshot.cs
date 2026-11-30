@@ -553,6 +553,207 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                     b.ToTable("UserProfiles", (string)null);
                 });
 
+            modelBuilder.Entity("Wayhunter.Domain.Modules.TravelPlanning.Entities.TravelDistrictReference", b =>
+                {
+                    b.Property<string>("DistrictCode")
+                        .HasColumnType("varchar(5)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<string>("DistrictName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("ReferenceVersion")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)");
+
+                    b.HasKey("DistrictCode");
+
+                    b.ToTable("TravelDistrictReference", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            DistrictCode = "LK-11",
+                            DistrictName = "Colombo",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-12",
+                            DistrictName = "Gampaha",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-13",
+                            DistrictName = "Kalutara",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-21",
+                            DistrictName = "Kandy",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-22",
+                            DistrictName = "Matale",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-23",
+                            DistrictName = "Nuwara Eliya",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-31",
+                            DistrictName = "Galle",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-32",
+                            DistrictName = "Matara",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-33",
+                            DistrictName = "Hambantota",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-41",
+                            DistrictName = "Jaffna",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-42",
+                            DistrictName = "Kilinochchi",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-43",
+                            DistrictName = "Mannar",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-44",
+                            DistrictName = "Vavuniya",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-45",
+                            DistrictName = "Mullaitivu",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-51",
+                            DistrictName = "Batticaloa",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-52",
+                            DistrictName = "Ampara",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-53",
+                            DistrictName = "Trincomalee",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-61",
+                            DistrictName = "Kurunegala",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-62",
+                            DistrictName = "Puttalam",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-71",
+                            DistrictName = "Anuradhapura",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-72",
+                            DistrictName = "Polonnaruwa",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-81",
+                            DistrictName = "Badulla",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-82",
+                            DistrictName = "Moneragala",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-91",
+                            DistrictName = "Ratnapura",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        },
+                        new
+                        {
+                            DistrictCode = "LK-92",
+                            DistrictName = "Kegalle",
+                            IsActive = true,
+                            ReferenceVersion = "lk-iso-dcs-2024-v1"
+                        });
+                });
+
             modelBuilder.Entity("Wayhunter.Domain.Modules.TravelPlanning.Entities.TripPlan", b =>
                 {
                     b.Property<Guid>("Id")
@@ -574,6 +775,10 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("PrimaryDistrictCode")
+                        .HasColumnType("varchar(5)")
+                        .UseCollation("Latin1_General_100_BIN2");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
@@ -597,6 +802,8 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("OwnerUserId");
+
+                    b.HasIndex("PrimaryDistrictCode");
 
                     b.ToTable("Trips", null, t =>
                         {
@@ -3371,6 +3578,11 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired()
                         .HasConstraintName("FK_Trips_Users_OwnerUserId");
+
+                    b.HasOne("Wayhunter.Domain.Modules.TravelPlanning.Entities.TravelDistrictReference", null)
+                        .WithMany()
+                        .HasForeignKey("PrimaryDistrictCode")
+                        .OnDelete(DeleteBehavior.NoAction);
                 });
 
             modelBuilder.Entity("Wayhunter.Domain.Modules.TravelPlanning.Entities.TripStop", b =>

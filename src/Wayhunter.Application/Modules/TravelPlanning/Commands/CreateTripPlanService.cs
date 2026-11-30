@@ -60,6 +60,8 @@ public sealed class CreateTripPlanService
             request.VehicleType,
             request.Headcount);
 
+        tripPlan.SetPrimaryDistrict(request.PrimaryDistrictCode);
+
         if (request.InitialStops is { } initialStops)
         {
             if (initialStops.Count > 100)
@@ -106,6 +108,7 @@ public sealed class CreateTripPlanService
             tripPlan.Headcount,
             stops)
         {
+            PrimaryDistrictCode = tripPlan.PrimaryDistrictCode,
             RowVersion = tripPlan.RowVersion.ToArray()
         };
     }

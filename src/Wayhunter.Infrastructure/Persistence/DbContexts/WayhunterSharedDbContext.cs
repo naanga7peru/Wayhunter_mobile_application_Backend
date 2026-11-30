@@ -310,6 +310,7 @@ public sealed class WayhunterSharedDbContext : DbContext
 
         modelBuilder.ApplyConfiguration(
             new TripPlanConfiguration());
+        modelBuilder.ApplyConfiguration(new TravelDistrictReferenceConfiguration());
 
         modelBuilder.ApplyConfiguration(
             new TripStopConfiguration());

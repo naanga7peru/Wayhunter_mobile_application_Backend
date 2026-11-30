@@ -109,6 +109,7 @@ public sealed class RemoveTripStopService
             updated.Headcount,
             stops)
         {
+            PrimaryDistrictCode = updated.PrimaryDistrictCode,
             RowVersion = updated.RowVersion.ToArray()
         };
     }

@@ -12,6 +12,15 @@ public sealed class TripPlan
 
     public Guid Id { get; private set; }
 
+    public string? PrimaryDistrictCode { get; private set; }
+
+    public void SetPrimaryDistrict(string? code)
+    {
+        EnsureEditable();
+        TravelDistrictReference.Validate(code);
+        PrimaryDistrictCode = code;
+    }
+
     public string OwnerUserId { get; private set; }
     public string TripName { get; private set; }
 

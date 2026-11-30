@@ -72,6 +72,9 @@ public sealed class UpdateTripPlanService
             throw new TripPlanConcurrencyException(tripPlanId);
         }
 
+        if (request.HasPrimaryDistrictCode)
+            Wayhunter.Domain.Modules.TravelPlanning.Entities.TravelDistrictReference.Validate(request.PrimaryDistrictCode);
+
         // Step 5: Update domain entity.
         trip.UpdateDetails(
             request.TripName,
@@ -80,6 +83,9 @@ public sealed class UpdateTripPlanService
             request.BudgetLkr,
             request.VehicleType,
             request.Headcount);
+
+        if (request.HasPrimaryDistrictCode)
+            trip.SetPrimaryDistrict(request.PrimaryDistrictCode);
 
         // Step 6: Persist with atomic SQL concurrency protection.
         // EF repository must use the expected RowVersion
@@ -112,6 +118,7 @@ public sealed class UpdateTripPlanService
             trip.Headcount,
             stops)
         {
+            PrimaryDistrictCode = trip.PrimaryDistrictCode,
             RowVersion = trip.RowVersion.ToArray()
         };
     }

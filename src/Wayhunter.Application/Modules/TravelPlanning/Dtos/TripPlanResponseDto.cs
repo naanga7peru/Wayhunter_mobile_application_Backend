@@ -14,6 +14,9 @@ public sealed record TripPlanResponseDto(
     int Headcount,
     IReadOnlyList<TripStopResponseDto> Stops)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)]
+    public string? PrimaryDistrictCode { get; init; }
+
     // Latest SQL Server concurrency token.
     // Client must send this value during the next update.
     public byte[] RowVersion { get; init; } = Array.Empty<byte>();
