@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -225,6 +226,9 @@ public sealed class Adm08AdminHazardsHttpTests
                 .AddApplicationPart(typeof(TripHazardsController).Assembly);
             builder.Services.AddWayhunterSessionAuthentication(builder.Configuration);
             builder.Services.AddAdminSafetyMonitoring();
+            // This host exercises the hazard controllers and the production Admin policy.
+            // Group-trip monitoring uses a separate fixture with its own repositories.
+            builder.Services.RemoveAll<AdminSafetyMonitoringService>();
             builder.Services.AddSingleton<IAuthenticatedSessionReader>(identities);
             builder.Services.AddSingleton<ITrustedAdministratorRoleReader>(identities);
             builder.Services.AddScoped<TrustedAdministratorRoleResolutionService>();

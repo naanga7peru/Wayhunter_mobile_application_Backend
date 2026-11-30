@@ -35,18 +35,26 @@ public sealed class AdminBrowserCatalogSqlTests
     private const string Permission = "vouchers.stock.read";
     private const string StockPath = "/api/admin/coins-wallet/vouchers/stock";
 
+    internal static void AssertDisposableConnection(SqlConnectionStringBuilder connection)
+    {
+        var defaultFixture = string.Equals(connection.DataSource, @"(localdb)\MSSQLLocalDB",
+            StringComparison.OrdinalIgnoreCase) && connection.InitialCatalog == Catalog;
+        var privateFixture = string.Equals(connection.DataSource, @"(localdb)\WayhunterADM01Private",
+            StringComparison.OrdinalIgnoreCase) && connection.InitialCatalog == "Wayhunter_Test_AdminBrowserCatalog_Admin7";
+        Assert.True(connection.IntegratedSecurity && (defaultFixture || privateFixture),
+            "Use an approved disposable catalog on LocalDB with integrated security.");
+    }
+
     [AdminBrowserCatalogSqlFact]
     public async Task RequiresModuleAndExactOfferGrantsAndAuditsOnlyReturnedOffers()
     {
         var connection = new SqlConnectionStringBuilder(Environment.GetEnvironmentVariable(ConnectionVariable));
-        Assert.Equal(@"(localdb)\MSSQLLocalDB", connection.DataSource, ignoreCase: true);
-        Assert.Equal(Catalog, connection.InitialCatalog);
-        Assert.True(connection.IntegratedSecurity);
+        AssertDisposableConnection(connection);
         await using (var sql = new SqlConnection(connection.ConnectionString))
         {
             await sql.OpenAsync();
             await using var check = new SqlCommand("SELECT DB_NAME()", sql);
-            Assert.Equal(Catalog, (string?)await check.ExecuteScalarAsync());
+            Assert.Equal(connection.InitialCatalog, (string?)await check.ExecuteScalarAsync());
         }
 
         var now = DateTimeOffset.UtcNow;

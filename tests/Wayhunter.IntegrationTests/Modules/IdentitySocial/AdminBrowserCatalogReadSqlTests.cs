@@ -197,14 +197,12 @@ public sealed class AdminBrowserCatalogReadSqlTests
         {
             var connection = new SqlConnectionStringBuilder(
                 Environment.GetEnvironmentVariable(AdminBrowserCatalogSqlTests.ConnectionVariable));
-            Assert.Equal(@"(localdb)\MSSQLLocalDB", connection.DataSource, ignoreCase: true);
-            Assert.Equal("Wayhunter_Test_AdminBrowserCatalog", connection.InitialCatalog);
-            Assert.True(connection.IntegratedSecurity);
+            AdminBrowserCatalogSqlTests.AssertDisposableConnection(connection);
             await using (var sql = new SqlConnection(connection.ConnectionString))
             {
                 await sql.OpenAsync();
                 await using var check = new SqlCommand("SELECT DB_NAME()", sql);
-                Assert.Equal("Wayhunter_Test_AdminBrowserCatalog", (string?)await check.ExecuteScalarAsync());
+                Assert.Equal(connection.InitialCatalog, (string?)await check.ExecuteScalarAsync());
             }
 
             var now = DateTimeOffset.UtcNow;
@@ -242,14 +240,33 @@ public sealed class AdminBrowserCatalogReadSqlTests
                     builder.UseSetting(key, value);
                 builder.ConfigureAppConfiguration((_, settings) => settings.AddInMemoryCollection(config));
             });
-            var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri(Origin) });
+            var live = Environment.GetEnvironmentVariable("WAYHUNTER_ADMIN7_LIVE_SMOKE") == "1";
+            if (live)
+                Assert.Equal("Wayhunter_Test_AdminBrowserCatalog_Admin7", connection.InitialCatalog);
+            var origin = live ? "https://localhost:4444" : Origin;
+            var client = live
+                ? new HttpClient { BaseAddress = new Uri(origin) }
+                : factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri(origin) });
+
+            if (live)
+            {
+                foreach (var route in new[]
+                {
+                    Hazards, Hazards + "/" + Guid.NewGuid(), Merchants, Merchants + "/" + Guid.NewGuid() + "/offers",
+                    Campaigns, Campaigns + "/" + Guid.NewGuid(), Campaigns + "/sponsors"
+                })
+                {
+                    using var signedOut = await client.GetAsync(route);
+                    Assert.Equal(HttpStatusCode.Unauthorized, signedOut.StatusCode);
+                }
+            }
             using var bootstrap = await client.GetAsync("/api/admin/auth/session");
             Assert.Equal(HttpStatusCode.Unauthorized, bootstrap.StatusCode);
             using var login = new HttpRequestMessage(HttpMethod.Post, "/api/admin/auth/login")
             {
                 Content = JsonContent.Create(new { email, password })
             };
-            login.Headers.Add("Origin", Origin);
+            login.Headers.Add("Origin", origin);
             login.Headers.Add("X-Wayhunter-CSRF", Assert.Single(bootstrap.Headers.GetValues("X-Wayhunter-CSRF")));
             using var loggedIn = await client.SendAsync(login);
             Assert.Equal(HttpStatusCode.OK, loggedIn.StatusCode);
