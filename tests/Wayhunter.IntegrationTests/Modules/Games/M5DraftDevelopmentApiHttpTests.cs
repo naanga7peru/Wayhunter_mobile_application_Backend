@@ -248,7 +248,7 @@ public sealed class M5DraftDevelopmentApiHttpTests
         var operationCount = paths.EnumerateObject()
             .Sum(path => path.Value.EnumerateObject().Count());
         _output.WriteLine("Swagger operation count: {0}", operationCount);
-        Assert.Equal(142, operationCount);
+        Assert.Equal(152, operationCount);
         Assert.True(paths.TryGetProperty("/api/admin/coins-wallet/vouchers/stock", out var voucherStock));
         Assert.True(voucherStock.TryGetProperty("get", out _));
         Assert.True(paths.TryGetProperty("/api/mobile/home", out var home));
@@ -360,6 +360,9 @@ public sealed class M5DraftDevelopmentApiHttpTests
                 services.RemoveAll<IAuthenticatedSessionReader>();
                 services.AddSingleton<IAuthenticatedSessionReader>(
                     new TestSessionReader(_accounts, _sessions));
+                services.RemoveAll<ITrustedAdministratorRoleReader>();
+                services.AddSingleton<ITrustedAdministratorRoleReader, TestNonAdminRoleReader>();
+
                 services.RemoveAll<ITrustedIdentityAccountReader>();
                 services.AddSingleton<ITrustedIdentityAccountReader>(
                     new TestAccountReader(_accounts));
@@ -380,6 +383,15 @@ public sealed class M5DraftDevelopmentApiHttpTests
                 return account;
             }).ToArray();
             return accounts;
+        }
+    }
+
+    private sealed class TestNonAdminRoleReader : ITrustedAdministratorRoleReader
+    {
+        public Task<AdministratorRoleAssignment?> FindAssignmentAsync(string userId, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult<AdministratorRoleAssignment?>(null);
         }
     }
 
