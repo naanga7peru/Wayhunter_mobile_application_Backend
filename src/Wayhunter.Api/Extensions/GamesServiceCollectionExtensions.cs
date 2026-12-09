@@ -21,6 +21,17 @@ public static class GamesServiceCollectionExtensions
     private const string SqlAttemptWriterFlag =
         "Games:EnableSqlAttemptWriter";
 
+    // Shared gate for MVC actions and dependency registration. Production is
+    // fail-closed unless explicitly opted in with durable SQL and shared auth.
+    public static bool IsCreatorPictureUploadEnabled(
+        IConfiguration configuration, IHostEnvironment? environment) =>
+        configuration.GetValue<bool>(SqlPersistenceFlag) &&
+        configuration.GetValue<bool>("Games:EnableCreatorPictureUploads") &&
+        (environment?.IsDevelopment() == true ||
+            (environment?.IsProduction() == true &&
+             configuration.GetValue<bool>("Games:EnableProductionCreatorPictureUploads") &&
+             configuration.GetValue<bool>("Identity:EnableSharedAuthentication")));
+
     /// <summary>
     /// Registers the current M5 in-memory workflow store and
     /// the application services backed by its implemented contracts.
@@ -165,7 +176,7 @@ public static class GamesServiceCollectionExtensions
                     client.Timeout = TimeSpan.FromMinutes(3));
             }
 
-            if (environment?.IsDevelopment() == true && configuration.GetValue<bool>("Games:EnableCreatorPictureUploads"))
+            if (IsCreatorPictureUploadEnabled(configuration, environment))
             {
                 services.AddScoped<SqlGameCreatorPictureStore>();
 

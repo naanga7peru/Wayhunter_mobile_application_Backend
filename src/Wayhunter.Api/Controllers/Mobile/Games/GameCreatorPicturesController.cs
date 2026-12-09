@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Wayhunter.Api.Contracts.Responses;
+using Wayhunter.Api.Extensions;
 using Wayhunter.Api.Services.Games;
 using Wayhunter.Api.Services.IdentitySocial;
 using Wayhunter.Infrastructure.Persistence.Repositories.Games;
@@ -65,6 +66,5 @@ public sealed class GameCreatorPicturesController(IConfiguration configuration, 
         { return StatusCode(503, ApiErrorResponse.Create("GAME_CREATOR_MEDIA_UNAVAILABLE", "Private picture upload is unavailable.", HttpContext.TraceIdentifier)); }
     }
 
-    private bool Enabled() => environment.IsDevelopment() && configuration.GetValue<bool>("Games:EnableSqlPersistence") &&
-        configuration.GetValue<bool>("Games:EnableCreatorPictureUploads");
+    private bool Enabled() => GamesServiceCollectionExtensions.IsCreatorPictureUploadEnabled(configuration, environment);
 }
