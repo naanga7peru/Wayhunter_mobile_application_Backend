@@ -43,8 +43,11 @@ internal sealed partial class AdminBrowserCatalog
                 .Take(50).Select(x => new { Action = "Voucher stock read", OccurredAtUtc = x.ReadAtUtc }).ToArrayAsync(ct));
         }
 
+        var hasGameQueueModuleGrant = operation == AdminBrowserRead.GameQueue &&
+            await Active(actor, now).AnyAsync(x => x.Permission == GameCreationQueue &&
+                x.ResourceType == "module" && x.ResourceId == Guid.Empty, ct);
         var allowed = grants.Where(x => x.ResourceId != Guid.Empty).Select(x => x.ResourceId);
-        if (!await allowed.AnyAsync(ct))
+        if (!hasGameQueueModuleGrant && !await allowed.AnyAsync(ct))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
         if (operation == AdminBrowserRead.DashboardRegistrations)
@@ -108,11 +111,34 @@ internal sealed partial class AdminBrowserCatalog
             {
                 var games = from game in Db.Games.AsNoTracking()
                             join user in Db.Users.AsNoTracking() on game.CreatorUserId equals user.UserId
-                            where allowed.Contains(game.Id) && game.Status == GameStatus.PendingApproval && game.SubmittedAtUtc != null
+                            where (hasGameQueueModuleGrant || allowed.Contains(game.Id)) &&
+                               game.Status == GameStatus.PendingApproval && game.SubmittedAtUtc != null
                                && (search == "" || (game.Title ?? "").Contains(search))
                             orderby game.SubmittedAtUtc, game.Id
                             select new { GameId = game.Id, game.CreatorUserId, CreatorNameSnapshot = user.DisplayName,
-                                GameTitle = game.Title ?? "", game.SubmittedAtUtc, game.Status, game.IsFlaggedForReview };
+                                GameTitle = game.Title ?? "",
+                                game.Description,
+                                game.District,
+                                game.Latitude,
+                                game.Longitude,
+                                game.SubmittedAtUtc,
+                                game.Status,
+                                game.IsFlaggedForReview,
+                                Stages = Db.GameSteps.AsNoTracking()
+                                    .Where(step => step.GameId == game.Id)
+                                    .OrderBy(step => step.StepNumber)
+                                    .Select(step => new
+                                    {
+                                        step.StepNumber,
+                                        TextHint = Db.GameHints
+                                            .Where(hint => hint.GameStepId == step.Id)
+                                            .Select(hint => hint.TextHint)
+                                            .FirstOrDefault(),
+                                        PhotoMediaId = Db.GameHints
+                                            .Where(hint => hint.GameStepId == step.Id)
+                                            .Select(hint => hint.PhotoMediaId)
+                                            .FirstOrDefault()
+                                    }).ToArray() };
                 return await DirectoryPage(games, page, size, ct);
             }
             case AdminBrowserRead.NotificationHistory:

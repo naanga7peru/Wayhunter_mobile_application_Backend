@@ -1,3 +1,4 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
 using Wayhunter.Application.Modules.IdentitySocial.Dtos;
 using Wayhunter.Domain.Modules.IdentitySocial.Entities;
@@ -44,6 +45,23 @@ public sealed class IdentitySignInService
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (!_db.Database.IsRelational())
+            return await SignInCoreAsync(email, password, cancellationToken);
+
+        return await _db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            _db.ChangeTracker.Clear();
+            await using var transaction = await _db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable, cancellationToken);
+            var result = await SignInCoreAsync(email, password, cancellationToken);
+            if (result is not null) await transaction.CommitAsync(cancellationToken);
+            return result;
+        });
+    }
+
+    private async Task<IdentitySignInResult?> SignInCoreAsync(
+        string? email, string? password, CancellationToken cancellationToken)
+    {
         var account = await _lookup.FindByEmailAsync(email, cancellationToken);
         if (!_credentials.Validate(account, password) ||
             account is null || account.DeletionRequestedAtUtc.HasValue)

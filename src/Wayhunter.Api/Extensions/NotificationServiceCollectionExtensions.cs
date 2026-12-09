@@ -1,6 +1,7 @@
 using Wayhunter.Api.Contracts.HomeAdsAnalytics;
 using Wayhunter.Application.Modules.TripSafety.Notifications;
 using Wayhunter.Infrastructure.Persistence.Repositories.TripSafety;
+using Microsoft.Data.SqlClient;
 
 namespace Wayhunter.Api.Extensions;
 
@@ -8,7 +9,8 @@ public static class NotificationServiceCollectionExtensions
 {
     public const string AdminPolicy = "M3NotificationAdministrator";
 
-    public static IServiceCollection AddNotificationFoundation(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddNotificationFoundation(this IServiceCollection services,
+        IConfiguration configuration, IHostEnvironment environment)
     {
         services.AddAuthorization(options => options.AddPolicy(AdminPolicy, policy =>
         {
@@ -23,6 +25,21 @@ public static class NotificationServiceCollectionExtensions
         services.AddSingleton<INotificationDeviceRegistry, UnavailableNotifications>();
         services.AddSingleton<INotificationAudienceDirectory, UnavailableNotifications>();
         services.AddSingleton<INotificationPushProvider, UnavailableNotificationPushProvider>();
+        if (environment.IsDevelopment() &&
+            configuration.GetValue<bool>("TripSafety:EnableSqlPersistence") &&
+            configuration.GetValue<bool>("TripSafety:EnableSqlNotificationInbox"))
+        {
+            var connection = new SqlConnectionStringBuilder(
+                configuration.GetConnectionString("WayhunterSharedDb"));
+            if (string.Equals(connection.DataSource, @"(localdb)\MSSQLLocalDB",
+                    StringComparison.OrdinalIgnoreCase) &&
+                connection.InitialCatalog == "Wayhunter_E2E_FlutterBackend")
+            {
+                services.AddScoped<EfNotificationWorkflowStore>();
+                services.AddScoped<INotificationInbox>(sp =>
+                    sp.GetRequiredService<EfNotificationWorkflowStore>());
+            }
+        }
         return services;
     }
 

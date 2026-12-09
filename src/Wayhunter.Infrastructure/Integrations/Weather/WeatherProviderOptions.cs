@@ -1,5 +1,4 @@
-
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace Wayhunter.Infrastructure.Integrations.Weather;
@@ -9,23 +8,42 @@ public sealed class WeatherProviderOptions
     public const string SectionName =
         "TravelPlanning:Weather";
 
-    // Disabled until an external provider is configured.
     public bool Enabled { get; set; } = false;
 
-    // Server-side secret. Never expose to Flutter.
+    // Supported providers: OpenWeatherMap or OpenMeteo.
+    // Preserve the existing default.
+    public string Provider { get; set; } = "OpenWeatherMap";
+
+    // Required only for OpenWeatherMap.
     public string? ApiKey { get; set; }
 
-    // Cache freshness configuration.
     public int CacheMaxAgeMinutes { get; set; } = 30;
 
-    // External provider request timeout.
     public int TimeoutSeconds { get; set; } = 15;
+
+    public bool IsOpenMeteo =>
+        string.Equals(
+            Provider,
+            "OpenMeteo",
+            StringComparison.OrdinalIgnoreCase);
 
     public IReadOnlyList<string> Validate()
     {
         var errors = new List<string>();
 
+        var isOpenWeatherMap = string.Equals(
+            Provider,
+            "OpenWeatherMap",
+            StringComparison.OrdinalIgnoreCase);
+
+        if (!IsOpenMeteo && !isOpenWeatherMap)
+        {
+            errors.Add(
+                "Weather provider must be OpenWeatherMap or OpenMeteo.");
+        }
+
         if (Enabled &&
+            isOpenWeatherMap &&
             string.IsNullOrWhiteSpace(ApiKey))
         {
             errors.Add(

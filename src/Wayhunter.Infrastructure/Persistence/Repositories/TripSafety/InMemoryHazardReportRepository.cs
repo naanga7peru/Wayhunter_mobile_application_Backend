@@ -15,6 +15,19 @@ public sealed class InMemoryHazardReportRepository
     : IHazardReportRepository
 {
     private readonly object _sync = new();
+    private readonly Dictionary<Guid, VerifiedHazardEvidence> _evidence = new();
+
+    public Task AddVerifiedAsync(HazardReport hazard, VerifiedHazardEvidence evidence, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_sync)
+        {
+            if (_hazards.ContainsKey(hazard.Id)) throw new InvalidOperationException("Hazard already exists.");
+            _hazards.Add(hazard.Id, hazard);
+            _evidence.Add(hazard.Id, evidence);
+        }
+        return Task.CompletedTask;
+    }
 
     private readonly Dictionary<Guid, HazardReport>
         _hazards = new();

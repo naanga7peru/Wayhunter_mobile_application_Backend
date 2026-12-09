@@ -135,27 +135,16 @@ public sealed class HunterSubmitRequestValidatorTests
     }
 
     [Fact]
-    public void Missing360Video_ShouldFail()
+    public void Missing360VideoAndPhoto_ShouldPass()
     {
         var request = CreateValidRequest();
         request.Guided360VideoEvidenceId = Guid.Empty;
-
-        var errors =
-            HunterSubmitRequestValidator.Validate(request);
-
-        Assert.NotEmpty(errors);
-    }
-
-    [Fact]
-    public void MissingLivePhoto_ShouldFail()
-    {
-        var request = CreateValidRequest();
         request.LivePhotoEvidenceId = Guid.Empty;
 
         var errors =
             HunterSubmitRequestValidator.Validate(request);
 
-        Assert.NotEmpty(errors);
+        Assert.Empty(errors);
     }
 
     [Fact]

@@ -23,9 +23,10 @@ public sealed class GetAvailableGamesQueryService
     }
 
     public Task<IReadOnlyList<PublicGameSummaryDto>> ExecuteAsync(
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        string? district = null) =>
         ExecuteStoreAsync(() => _store.GetAvailableGamesAsync(
-            _timeProvider.GetUtcNow(), cancellationToken), cancellationToken);
+            _timeProvider.GetUtcNow(), cancellationToken, district), cancellationToken);
 
     internal static async Task<T> ExecuteStoreAsync<T>(
         Func<Task<T>> query,

@@ -11,7 +11,10 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Wayhunter.Api.Services.IdentitySocial;
+using Wayhunter.Application.Modules.CoinsWallet.Dtos;
+using Wayhunter.Domain.Modules.CoinsWallet.Enums;
 using Wayhunter.Domain.Modules.Games.Entities;
+using Wayhunter.Domain.Modules.Games.Enums;
 using Wayhunter.Domain.Modules.HunterPlaces.Entities;
 using Wayhunter.Domain.Modules.HunterPlaces.Enums;
 using Wayhunter.Domain.Modules.HomeAdsAnalytics.Entities;
@@ -22,7 +25,9 @@ using Wayhunter.Application.Modules.TravelPlanning.Dtos;
 using Wayhunter.Infrastructure.Integrations.Email;
 using Wayhunter.Infrastructure.Persistence.DbContexts;
 using Wayhunter.Infrastructure.Persistence.Models.CoinsWallet;
+using Wayhunter.Infrastructure.Persistence.Models.Games;
 using Wayhunter.Infrastructure.Persistence.Models.HunterPlaces;
+using Wayhunter.Infrastructure.Persistence.Repositories.CoinsWallet;
 using Wayhunter.Infrastructure.Persistence.Repositories.Games;
 using Xunit;
 
@@ -534,7 +539,7 @@ public sealed class RealSqlHttpE2EFixture : IAsyncLifetime
         var creator = UserAccount.RegisterPending("SQL E2E creator",
             $"creator-{Guid.NewGuid():N}@wayhunter.invalid", "test-only-hash", DateTimeOffset.UtcNow.AddMinutes(-2));
         creator.ActivateAfterVerifiedOtp(DateTimeOffset.UtcNow.AddMinutes(-2));
-        var game = Game.CreateDraft(Guid.NewGuid(), creator.UserId, "HTTP SQL E2E game", "Fixture game", 60);
+        var game = Game.CreateDraft(Guid.NewGuid(), creator.UserId, "HTTP SQL E2E game", "Fixture game", "Jaffna", 60);
         var step = new GameStep(Guid.NewGuid(), game.Id, 1);
         var hint = new GameHint(Guid.NewGuid(), step.Id, "Find the first checkpoint", null);
         game.ReplaceDraftStages(creator.UserId, new[] { step }, new[] { hint });
@@ -582,6 +587,7 @@ public sealed class RealSqlHttpE2EFixture : IAsyncLifetime
         Assert.Equal(25, balance.RootElement.GetProperty("reservedCoins").GetInt64());
         using var transactions = await Client.GetAsync("/api/mobile/coins-wallet/me/transactions");
         Assert.Equal(HttpStatusCode.OK, transactions.StatusCode);
+        await VerifyWinnerReadAsync(game.Id, attemptId);
         var now = DateTimeOffset.UtcNow;
         await using (var db = CreateVerificationContext())
         {
@@ -609,6 +615,75 @@ public sealed class RealSqlHttpE2EFixture : IAsyncLifetime
         Assert.Equal(HttpStatusCode.OK, poiAds.StatusCode);
         using var poiPayload = JsonDocument.Parse(await poiAds.Content.ReadAsStringAsync());
         Assert.Single(poiPayload.RootElement.EnumerateArray(), item => item.GetProperty("title").GetString() == "SQL active POI");
+    }
+
+    private async Task VerifyWinnerReadAsync(Guid gameId, Guid attemptId)
+    {
+        async Task<JsonElement> ReadAttemptAsync()
+        {
+            using var response = await Client.GetAsync("/api/mobile/games/me/attempts");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            return Assert.Single(json.RootElement.EnumerateArray(),
+                item => item.GetProperty("attemptId").GetGuid() == attemptId).Clone();
+        }
+
+        await using var db = CreateVerificationContext();
+        var progress = await db.GameAttemptProgress.SingleAsync(row => row.AttemptId == attemptId);
+        progress.Status = GameProgressStatus.Completed;
+        await db.SaveChangesAsync();
+        var completed = await ReadAttemptAsync();
+        Assert.False(completed.GetProperty("isVerifiedWinner").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, completed.GetProperty("postedWinnerRewardCoins").ValueKind);
+
+        var now = DateTimeOffset.UtcNow;
+        var admin = UserAccount.RegisterPending(
+            "SQL test reviewer", $"reviewer-{Guid.NewGuid():N}@wayhunter.invalid",
+            "test-only-hash", now);
+        admin.ActivateAfterVerifiedOtp(now);
+        db.Users.Add(admin);
+        var decision = new GameResultDecisionRow
+        {
+            DecisionId = Guid.NewGuid(), GameId = gameId, AttemptId = attemptId,
+            AdminUserId = admin.UserId, IsApproved = true, OccurredAtUtc = now,
+            CorrelationId = Guid.NewGuid(),
+        };
+        db.GameResultDecisions.Add(decision);
+        db.GameWinners.Add(new GameWinnerRow
+        {
+            GameId = gameId, AttemptId = attemptId, PlayerUserId = progress.PlayerUserId,
+            ApprovedAtUtc = now, ApprovedByUserId = admin.UserId,
+        });
+        await db.SaveChangesAsync();
+
+        var pending = await ReadAttemptAsync();
+        Assert.True(pending.GetProperty("isVerifiedWinner").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, pending.GetProperty("postedWinnerRewardCoins").ValueKind);
+
+        var grant = new CoinRewardGrantRequest(
+            EventId: Guid.NewGuid(),
+            RewardType: CoinRewardType.GameWinnerApproved,
+            SourceRecordId: gameId.ToString("D"),
+            RecipientUserId: progress.PlayerUserId,
+            CoinsAmount: 100,
+            EligibilityConfirmedAtUtc: now,
+            CorrelationId: decision.CorrelationId,
+            RuleVersion: "test",
+            ApprovalRecordId: decision.DecisionId.ToString("D"),
+            GameAttemptId: attemptId.ToString("D"));
+        var writer = new SqlCoinRewardGrantStore(db);
+        Assert.True(await writer.TryGrantOnceAsync(grant));
+        Assert.False(await writer.TryGrantOnceAsync(grant));
+        var posted = await ReadAttemptAsync();
+        Assert.True(posted.GetProperty("isVerifiedWinner").GetBoolean());
+        Assert.Equal(100, posted.GetProperty("postedWinnerRewardCoins").GetInt32());
+
+        using var other = _factory!.CreateClient();
+        await RegisterAndLoginAsync(other, $"other-{Guid.NewGuid():N}@wayhunter.invalid");
+        using var otherResponse = await other.GetAsync("/api/mobile/games/me/attempts");
+        Assert.Equal(HttpStatusCode.OK, otherResponse.StatusCode);
+        using var otherJson = JsonDocument.Parse(await otherResponse.Content.ReadAsStringAsync());
+        Assert.Empty(otherJson.RootElement.EnumerateArray());
     }
 
     private WayhunterSharedDbContext CreateVerificationContext() => new(

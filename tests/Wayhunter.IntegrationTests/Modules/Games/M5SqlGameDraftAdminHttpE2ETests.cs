@@ -121,7 +121,15 @@ public sealed class M5SqlGameDraftAdminHttpE2ETests
         using var staleUpdate = await SendUpdateAsync(owner, gameId, draft, originalEtag!);
         Assert.Equal(HttpStatusCode.Conflict, staleUpdate.StatusCode);
 
-        using var submit = await owner.PostAsync($"/api/mobile/games/drafts/{gameId:D}/submit", null);
+        var submissionPath = $"/api/mobile/games/drafts/{gameId:D}/submit";
+        using var staleSubmission = new HttpRequestMessage(HttpMethod.Post, submissionPath);
+        staleSubmission.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(originalEtag!));
+        using var staleSubmit = await owner.SendAsync(staleSubmission);
+        Assert.Equal(HttpStatusCode.Conflict, staleSubmit.StatusCode);
+
+        using var currentSubmission = new HttpRequestMessage(HttpMethod.Post, submissionPath);
+        currentSubmission.Headers.IfMatch.Add(EntityTagHeaderValue.Parse(updatedEtag!));
+        using var submit = await owner.SendAsync(currentSubmission);
         Assert.Equal(HttpStatusCode.OK, submit.StatusCode);
         using var queue = await admin.GetAsync("/api/admin/games/reviews/pending");
         Assert.Equal(HttpStatusCode.OK, queue.StatusCode);

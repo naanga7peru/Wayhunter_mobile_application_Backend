@@ -53,9 +53,18 @@ public sealed class HunterSubmissionStatusService
             SubmissionId = snapshot.SubmissionId,
             PlaceName = snapshot.PlaceName,
             District = snapshot.District,
+            Description = snapshot.Status == Wayhunter.Domain.Modules.HunterPlaces.Enums.HunterSubmissionStatus.Draft ? snapshot.Description : null,
+            Latitude = snapshot.Status == Wayhunter.Domain.Modules.HunterPlaces.Enums.HunterSubmissionStatus.Draft ? snapshot.Latitude : null,
+            Longitude = snapshot.Status == Wayhunter.Domain.Modules.HunterPlaces.Enums.HunterSubmissionStatus.Draft ? snapshot.Longitude : null,
+            GpsAccuracyMeters = snapshot.Status == Wayhunter.Domain.Modules.HunterPlaces.Enums.HunterSubmissionStatus.Draft ? snapshot.GpsAccuracyMeters : null,
+            LocationCapturedAtUtc = snapshot.Status == Wayhunter.Domain.Modules.HunterPlaces.Enums.HunterSubmissionStatus.Draft ? snapshot.LocationCapturedAtUtc : null,
             Status = snapshot.Status,
             CreatedAtUtc = snapshot.CreatedAtUtc,
-            SubmittedAtUtc = snapshot.SubmittedAtUtc
+            SubmittedAtUtc = snapshot.SubmittedAtUtc,
+            HasVerifiedVideo = snapshot.HasVerifiedVideo,
+            HasVerifiedPhoto = snapshot.HasVerifiedPhoto,
+            ReviewReason = snapshot.Status == Wayhunter.Domain.Modules.HunterPlaces.Enums.HunterSubmissionStatus.Rejected
+                ? snapshot.ReviewReason : null
         };
     }
 
@@ -81,7 +90,11 @@ public sealed class HunterSubmissionStatusService
                 District = row.District,
                 Status = row.Status,
                 CreatedAtUtc = row.CreatedAtUtc,
-                SubmittedAtUtc = row.SubmittedAtUtc
+                SubmittedAtUtc = row.SubmittedAtUtc,
+                HasVerifiedVideo = row.HasVerifiedVideo,
+                HasVerifiedPhoto = row.HasVerifiedPhoto,
+                ReviewReason = row.Status == Wayhunter.Domain.Modules.HunterPlaces.Enums.HunterSubmissionStatus.Rejected
+                    ? row.ReviewReason : null
             })
             .ToArray();
     }
@@ -99,9 +112,15 @@ public sealed class HunterSubmissionStatusService
             SubmissionId = row.SubmissionId,
             PlaceName = row.PlaceName,
             District = row.District,
+            Description = row.Description,
+            Latitude = row.Latitude,
+            Longitude = row.Longitude,
+            GpsAccuracyMeters = row.GpsAccuracyMeters,
+            LocationCapturedAtUtc = row.LocationCapturedAtUtc,
             Status = row.Status,
             CreatedAtUtc = row.CreatedAtUtc,
-            SubmittedAtUtc = row.SubmittedAtUtc
+            SubmittedAtUtc = row.SubmittedAtUtc,
+            HasVerifiedEvidence = row.HasVerifiedEvidence
         }).ToArray();
     }
 

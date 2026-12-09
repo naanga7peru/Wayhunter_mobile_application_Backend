@@ -36,6 +36,10 @@ public sealed class GamesReadApiHttpTests
             Assert.False(body.RootElement[0].TryGetProperty("creatorUserId", out _));
         }
 
+        using var districtList = await client.GetAsync("/api/mobile/games?district=Mannar");
+        Assert.Equal(HttpStatusCode.OK, districtList.StatusCode);
+        Assert.Equal("Mannar", factory.Available.LastDistrict);
+
         using var detail = await client.GetAsync($"/api/mobile/games/{factory.PublicGameId:D}");
         Assert.Equal(HttpStatusCode.OK, detail.StatusCode);
         using (var body = JsonDocument.Parse(await detail.Content.ReadAsStringAsync()))
@@ -69,6 +73,19 @@ public sealed class GamesReadApiHttpTests
     {
         using var factory = new GamesReadFactory();
         using var client = factory.CreateClient();
+        factory.Attempts.OwnerAttempt = new(
+            Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow.AddMinutes(-4),
+            null, GameProgressStatus.Completed, 3, 3,
+            IsVerifiedWinner: true, PostedWinnerRewardCoins: 100);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.Bearer(0));
+        using var mine = await client.GetAsync("/api/mobile/games/me/attempts");
+        Assert.Equal(HttpStatusCode.OK, mine.StatusCode);
+        using var mineBody = JsonDocument.Parse(await mine.Content.ReadAsStringAsync());
+        var winner = Assert.Single(mineBody.RootElement.EnumerateArray());
+        Assert.True(winner.GetProperty("isVerifiedWinner").GetBoolean());
+        Assert.Equal(100, winner.GetProperty("postedWinnerRewardCoins").GetInt32());
+        Assert.False(winner.TryGetProperty("playerUserId", out _));
+
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", factory.Bearer(1));
 
         using var response = await client.GetAsync("/api/mobile/games/me/attempts");
@@ -145,7 +162,9 @@ public sealed class GamesReadApiHttpTests
         using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         var paths = document.RootElement.GetProperty("paths");
         Assert.True(paths.TryGetProperty("/api/mobile/games", out var list));
-        Assert.True(list.TryGetProperty("get", out _));
+        Assert.True(list.TryGetProperty("get", out var getGames));
+        Assert.True(getGames.GetProperty("parameters").EnumerateArray()
+            .Any(parameter => parameter.GetProperty("name").GetString() == "district"));
         Assert.True(paths.TryGetProperty("/api/mobile/games/{gameId}", out var detail));
         Assert.True(detail.TryGetProperty("get", out _));
         Assert.True(paths.TryGetProperty("/api/mobile/games/me/attempts", out var attempts));
@@ -431,9 +450,18 @@ public sealed class GamesReadApiHttpTests
     {
         public Guid GameId { get; set; }
         public bool Fail { get; set; }
-        public Task<IReadOnlyList<PublicGameSummaryDto>> GetAvailableGamesAsync(DateTimeOffset nowUtc, CancellationToken cancellationToken = default) =>
-            Fail ? Task.FromException<IReadOnlyList<PublicGameSummaryDto>>(new InvalidOperationException()) :
-            Task.FromResult<IReadOnlyList<PublicGameSummaryDto>>([new(GameId, "Public game", null, 45, nowUtc.AddDays(-1), nowUtc.AddDays(29))]);
+        public string? LastDistrict { get; private set; }
+        public Task<IReadOnlyList<PublicGameSummaryDto>> GetAvailableGamesAsync(
+            DateTimeOffset nowUtc,
+            CancellationToken cancellationToken = default,
+            string? district = null)
+        {
+            LastDistrict = district;
+            return Fail
+                ? Task.FromException<IReadOnlyList<PublicGameSummaryDto>>(new InvalidOperationException())
+                : Task.FromResult<IReadOnlyList<PublicGameSummaryDto>>(
+                    [new(GameId, "Public game", null, "Mannar", 45, nowUtc.AddDays(-1), nowUtc.AddDays(29))]);
+        }
     }
 
     private sealed class FakeGameDetailsStore : IPublicGameDetailsQueryStore
@@ -449,6 +477,7 @@ public sealed class GamesReadApiHttpTests
     {
         public bool Fail { get; set; }
         public string? OwnerUserId { get; set; }
+        public MyGameAttemptDto? OwnerAttempt { get; set; }
         public string? LastRequestedUserId { get; private set; }
         public Task<IReadOnlyList<MyGameAttemptDto>> GetMyAttemptsAsync(string playerUserId, CancellationToken cancellationToken = default)
         {
@@ -456,7 +485,7 @@ public sealed class GamesReadApiHttpTests
             if (Fail)
                 return Task.FromException<IReadOnlyList<MyGameAttemptDto>>(new InvalidOperationException());
             IReadOnlyList<MyGameAttemptDto> rows = playerUserId == OwnerUserId
-                ? [new(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(1), GameProgressStatus.InProgress, 1, 3)]
+                ? [OwnerAttempt ?? new(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddHours(1), GameProgressStatus.InProgress, 1, 3)]
                 : [];
             return Task.FromResult(rows);
         }

@@ -61,6 +61,11 @@ public sealed class WayhunterSharedDbContext : DbContext
     public DbSet<BlockedUserRelationship> BlockedUserRelationships
         => Set<BlockedUserRelationship>();
 
+    public DbSet<UserFollowRelationship> UserFollowRelationships
+        => Set<UserFollowRelationship>();
+
+    public DbSet<UserAvatarRow> UserAvatars => Set<UserAvatarRow>();
+
     public DbSet<UserProfile> UserProfiles
         => Set<UserProfile>();
 
@@ -73,6 +78,8 @@ public sealed class WayhunterSharedDbContext : DbContext
 
     public DbSet<IdentitySession> IdentitySessions
         => Set<IdentitySession>();
+
+    public DbSet<UserModerationAuditRow> UserModerationAudit => Set<UserModerationAuditRow>();
 
     public DbSet<IdentityConsent> IdentityConsents
         => Set<IdentityConsent>();
@@ -171,6 +178,8 @@ public sealed class WayhunterSharedDbContext : DbContext
 
     public DbSet<GameHintRow> GameHints
         => Set<GameHintRow>();
+
+    public DbSet<GameCreatorPictureRow> GameCreatorPictures => Set<GameCreatorPictureRow>();
 
     public DbSet<GameAttemptRow> GameAttempts
         => Set<GameAttemptRow>();
@@ -285,6 +294,20 @@ public sealed class WayhunterSharedDbContext : DbContext
             new BlockedUserRelationshipConfiguration());
 
         modelBuilder.ApplyConfiguration(
+            new UserFollowRelationshipConfiguration());
+
+        modelBuilder.Entity<UserAvatarRow>(avatar =>
+        {
+            avatar.ToTable("UserAvatars", table => table.HasCheckConstraint(
+                "CK_UserAvatars_PngSize", "DATALENGTH([Png]) BETWEEN 1 AND 1048576"));
+            avatar.HasKey(x => x.UserId);
+            avatar.Property(x => x.UserId).HasMaxLength(256);
+            avatar.Property(x => x.Png).HasMaxLength(1048576).IsRequired();
+            avatar.HasOne<UserAccount>().WithOne().HasForeignKey<UserAvatarRow>(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.ApplyConfiguration(
             new UserProfileConfiguration());
 
         modelBuilder.ApplyConfiguration(
@@ -295,6 +318,8 @@ public sealed class WayhunterSharedDbContext : DbContext
 
         modelBuilder.ApplyConfiguration(
             new IdentitySessionConfiguration());
+
+        modelBuilder.ApplyConfiguration(new UserModerationAuditConfiguration());
 
         modelBuilder.ApplyConfiguration(
             new IdentityConsentConfiguration());
@@ -392,6 +417,8 @@ public sealed class WayhunterSharedDbContext : DbContext
 
         modelBuilder.ApplyConfiguration(
             new GameHintRowConfiguration());
+
+        modelBuilder.ApplyConfiguration(new GameCreatorPictureRowConfiguration());
 
         modelBuilder.ApplyConfiguration(
             new GameAttemptRowConfiguration());

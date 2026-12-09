@@ -7,6 +7,9 @@ using Wayhunter.Domain.Modules.HunterPlaces.Enums;
 
 namespace Wayhunter.Application.Modules.HunterPlaces.Services;
 
+public sealed class HunterEvidenceIncompleteException() : Exception(
+    "A verified 360-degree live video is required before submission.");
+
 /// <summary>
 /// Application-level coordination for Hunter submission
 /// status changes.

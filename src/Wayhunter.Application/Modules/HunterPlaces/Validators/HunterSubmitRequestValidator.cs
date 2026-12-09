@@ -67,19 +67,8 @@ public static class HunterSubmitRequestValidator
             errors.Add("Invalid GPS accuracy.");
         }
 
-        // 360-degree video evidence reference is required.
-        if (request.Guided360VideoEvidenceId == Guid.Empty)
-        {
-            errors.Add("360-degree video evidence is required.");
-        }
-
-        // Live photo evidence reference is required.
-        if (request.LivePhotoEvidenceId == Guid.Empty)
-        {
-            errors.Add("Live photo evidence is required.");
-        }
-
-        // Video and photo cannot reference the same evidence.
+        // Media is optional for the admin queue while private uploads are configured.
+        // If both references are supplied, they must refer to different captures.
         if (request.Guided360VideoEvidenceId != Guid.Empty &&
             request.Guided360VideoEvidenceId ==
                 request.LivePhotoEvidenceId)

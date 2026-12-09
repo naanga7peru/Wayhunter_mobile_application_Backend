@@ -47,8 +47,40 @@ public static class TravelPlanningWeatherExtensions
             return new OpenWeatherMapProvider(client, options);
         });
 
-        services.AddSingleton<IWeatherProvider>(sp => sp.GetRequiredService<OpenWeatherMapProvider>());
-        services.AddSingleton<IWeatherForecastProvider>(sp => sp.GetRequiredService<OpenWeatherMapProvider>());
+        services.AddSingleton<OpenMeteoProvider>(provider =>
+        {
+            var client = provider
+                .GetRequiredService<WeatherHttpClientLifetime>()
+                .Client;
+
+            var options = provider
+                .GetRequiredService<IOptions<WeatherProviderOptions>>()
+                .Value;
+
+            return new OpenMeteoProvider(client, options);
+        });
+
+        services.AddSingleton<IWeatherProvider>(sp =>
+        {
+            var options = sp
+                .GetRequiredService<IOptions<WeatherProviderOptions>>()
+                .Value;
+
+            return options.IsOpenMeteo
+                ? (IWeatherProvider)sp.GetRequiredService<OpenMeteoProvider>()
+                : sp.GetRequiredService<OpenWeatherMapProvider>();
+        });
+
+        services.AddSingleton<IWeatherForecastProvider>(sp =>
+        {
+            var options = sp
+                .GetRequiredService<IOptions<WeatherProviderOptions>>()
+                .Value;
+
+            return options.IsOpenMeteo
+                ? (IWeatherForecastProvider)sp.GetRequiredService<OpenMeteoProvider>()
+                : sp.GetRequiredService<OpenWeatherMapProvider>();
+        });
         services.AddSingleton(sp => new WeatherForecastService(
             sp.GetRequiredService<IWeatherForecastProvider>(),
             sp.GetRequiredService<IOptions<WeatherProviderOptions>>().Value.GetCacheMaximumAge(),

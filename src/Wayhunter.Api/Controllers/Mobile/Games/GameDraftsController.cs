@@ -93,7 +93,12 @@ public sealed class GameDraftsController : ControllerBase
     [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> Submit(Guid gameId, CancellationToken cancellationToken) =>
-        await ExecuteAsync(async () => Ok(await _drafts.SubmitAsync(User, gameId, cancellationToken)));
+        await ExecuteAsync(async () =>
+        {
+            var revision = Request.Headers.IfMatch.ToString().Trim('"');
+            return Ok(await _drafts.SubmitAsync(
+                User, gameId, cancellationToken, revision.Length == 0 ? null : revision));
+        });
 
     [HttpDelete("{gameId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
@@ -193,10 +198,13 @@ public sealed record GameDraftResponseDto(
     Guid GameId,
     string? Title,
     string? Description,
+    string? District,
     int? DurationMinutes,
     string Status,
     IReadOnlyList<GameDraftStageResponseDto> Stages,
-    string? Revision)
+    string? Revision,
+    double? Latitude = null,
+    double? Longitude = null)
 {
     public static GameDraftResponseDto From(Game game)
     {
@@ -221,12 +229,15 @@ public sealed record GameDraftResponseDto(
             game.Id,
             game.Title,
             game.Description,
+            game.District,
             game.DurationMinutes,
             game.Status.ToString(),
             stages,
             game.PersistenceRevision is null
                 ? null
-                : Convert.ToBase64String(game.PersistenceRevision));
+                : Convert.ToBase64String(game.PersistenceRevision),
+            game.Latitude,
+            game.Longitude);
     }
 }
 

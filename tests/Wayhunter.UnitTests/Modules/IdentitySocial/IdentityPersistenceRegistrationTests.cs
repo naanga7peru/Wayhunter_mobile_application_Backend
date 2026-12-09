@@ -152,11 +152,11 @@ public sealed class IdentityPersistenceRegistrationTests
     }
 
     [Theory]
-    [InlineData(null, typeof(ResendIdentityOtpEmailSender))]
-    [InlineData("Resend", typeof(ResendIdentityOtpEmailSender))]
-    [InlineData("GmailSmtp", typeof(GmailSmtpIdentityOtpEmailSender))]
-    public void RegistrationOtpProvider_IsOptIn_AndPasswordResetRemainsResend(
-        string? emailProvider, Type otpSenderType)
+    [InlineData(null, typeof(ResendIdentityOtpEmailSender), typeof(ResendPasswordResetEmailSender))]
+    [InlineData("Resend", typeof(ResendIdentityOtpEmailSender), typeof(ResendPasswordResetEmailSender))]
+    [InlineData("GmailSmtp", typeof(GmailSmtpIdentityOtpEmailSender), typeof(GmailSmtpPasswordResetEmailSender))]
+    public void EmailProvider_SelectsOtpAndPasswordResetSenders(
+        string? emailProvider, Type otpSenderType, Type resetSenderType)
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?>
@@ -174,7 +174,7 @@ public sealed class IdentityPersistenceRegistrationTests
         using var scope = provider.CreateScope();
         Assert.IsType(otpSenderType,
             scope.ServiceProvider.GetRequiredService<IIdentityOtpEmailSender>());
-        Assert.IsType<ResendPasswordResetEmailSender>(
+        Assert.IsType(resetSenderType,
             scope.ServiceProvider.GetRequiredService<IPasswordResetEmailSender>());
     }
 }

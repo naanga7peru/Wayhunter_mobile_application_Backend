@@ -88,6 +88,29 @@ public sealed class SampleVoucherRequestsController : ControllerBase
         }
     }
 
+    [HttpGet("requests")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<SampleVoucherRequestPage>> GetRequests(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        [FromQuery] bool issuedOnly = false,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return Ok(await _service.ListAsync(
+                User, page, pageSize, issuedOnly, cancellationToken));
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Unauthorized();
+        }
+        catch (ArgumentOutOfRangeException ex)
+        {
+            return BadRequest(new { error = ex.Message });
+        }
+    }
+
     [HttpGet("requests/{requestId:guid}")]
     public async Task<ActionResult<SampleVoucherRequestResponse>>
         GetRequest(

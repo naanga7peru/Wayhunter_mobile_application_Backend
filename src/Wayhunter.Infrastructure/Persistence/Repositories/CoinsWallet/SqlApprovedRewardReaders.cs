@@ -143,7 +143,7 @@ public sealed class SqlGameApprovedRewardReader :
 
         return Game.RestoreFromPersistence(
             row.Id, row.CreatorUserId, row.Title, row.Description,
-            row.DurationMinutes, row.Status, row.SubmittedAtUtc,
+            row.District, row.DurationMinutes, row.Status, row.SubmittedAtUtc,
             row.ApprovedAtUtc, row.ExpiresAtUtc, winner,
             row.IsFlaggedForReview, row.FlagReason, row.RejectionReason,
             row.DisabledReason, row.LastModeratedAtUtc, steps, hints);

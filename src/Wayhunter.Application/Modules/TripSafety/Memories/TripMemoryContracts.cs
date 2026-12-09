@@ -31,6 +31,13 @@ public interface ITripMemoryStore
     Task<IReadOnlyList<TripMemory>> ListOwnedAsync(Guid tripId, string ownerId, CancellationToken ct);
     Task<TripMemoryMediaMetadata?> ReadAttachedMediaAsync(Guid memoryId, string ownerId, CancellationToken ct);
 
+    Task<VerifiedMemoryAsset?> ReadAttachedAssetAsync(
+        Guid tripId,
+        Guid memoryId,
+        string ownerId,
+        CancellationToken ct) =>
+        throw new TripMemoryUnavailableException();
+
     // Atomically check ownership, hide the post and make its media cleanup-eligible.
     Task<bool> SoftDeleteAsync(Guid tripId, Guid memoryId, string ownerId, DateTimeOffset now, CancellationToken ct);
 
@@ -59,6 +66,9 @@ public sealed record MemoryCleanupClaim(Guid ClaimId, TripMemoryMedia Operation,
 
 public interface ITripMemoryMediaProvider
 {
+    // Server-mediated upload used by mobile clients. The provider must store the
+    // bytes privately and return the exact immutable object receipt.
+    Task<VerifiedMemoryAsset> UploadDirectAsync(TripMemoryMedia operation, Stream content, CancellationToken ct);
     // Grants are short-lived, private, scoped to one operation/object and constrained by type
     // and size, expiring no later than 15 minutes after reservation creation. Reissuing an
     // operation cannot allocate another object, extend expiry, or overwrite a sealed object.

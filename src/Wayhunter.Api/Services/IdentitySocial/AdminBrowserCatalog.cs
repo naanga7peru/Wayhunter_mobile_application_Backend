@@ -42,12 +42,22 @@ internal sealed partial class AdminBrowserCatalog(WayhunterSharedDbContext db, I
                 x.Permission == Campaigns && x.ResourceType == "campaign" && x.ResourceId != Guid.Empty ||
                 x.Permission == Sponsors && x.ResourceType == "sponsor" && x.ResourceId != Guid.Empty ||
                 x.Permission == HunterQueue && x.ResourceType == "hunterSubmission" && x.ResourceId != Guid.Empty ||
-                x.Permission == Ads && x.ResourceType == "advertisement" && x.ResourceId != Guid.Empty ||
+                x.Permission == Ads &&
+                    (x.ResourceType == "advertisement" && x.ResourceId != Guid.Empty ||
+                     x.ResourceType == "module" && x.ResourceId == Guid.Empty) ||
                 x.Permission == Redemptions && x.ResourceType == "voucherRequest" && x.ResourceId != Guid.Empty ||
+                x.Permission == Redemptions && x.ResourceType == "module" && x.ResourceId == Guid.Empty ||
+                x.Permission == "redemptions.request.write" && x.ResourceType == "module" && x.ResourceId == Guid.Empty ||
                 x.Permission == CoinReports && x.ResourceType == "module" && x.ResourceId == Guid.Empty ||
                 x.Permission == UserDirectory && x.ResourceType == "user" && x.ResourceId != Guid.Empty ||
                 x.Permission == PublishedPlaces && x.ResourceType == "place" && x.ResourceId != Guid.Empty ||
-                x.Permission == GameCreationQueue && x.ResourceType == "game" && x.ResourceId != Guid.Empty ||
+                x.Permission == GameCreationQueue &&
+                    (x.ResourceType == "module" && x.ResourceId == Guid.Empty ||
+                     x.ResourceType == "game" && x.ResourceId != Guid.Empty) ||
+                x.Permission == "games.stage-proofs.read" && x.ResourceType == "module" && x.ResourceId == Guid.Empty ||
+                x.Permission == "games.completions.read" && x.ResourceType == "module" && x.ResourceId == Guid.Empty ||
+                x.Permission == "games.leaderboard.read" && x.ResourceType == "module" && x.ResourceId == Guid.Empty ||
+                x.Permission == "games.inventory.read" && x.ResourceType == "module" && x.ResourceId == Guid.Empty ||
                 x.Permission == NotificationReads && x.ResourceType == "notificationJob" && x.ResourceId != Guid.Empty ||
                 x.Permission == OwnAuditReads && x.ResourceType == "module" && x.ResourceId == Guid.Empty ||
                 x.Permission == TripDirectory && x.ResourceType == "trip" && x.ResourceId != Guid.Empty ||
@@ -124,9 +134,16 @@ internal sealed partial class AdminBrowserCatalog(WayhunterSharedDbContext db, I
 
         var allowed = grants.Where(x => x.Permission == permission && x.ResourceType == resourceType)
             .Select(x => x.ResourceId).Where(id => id != Guid.Empty);
+        var allAdvertisements = permission == Ads && await grants.AnyAsync(x =>
+            x.Permission == Ads &&
+            x.ResourceType == "module" &&
+            x.ResourceId == Guid.Empty, ct);
+
+        var allPendingRedemptions = permission == Redemptions && await grants.AnyAsync(x =>
+            x.Permission == Redemptions && x.ResourceType == "module" && x.ResourceId == Guid.Empty, ct);
         if (permission == Stock && !await grants.AnyAsync(x => x.Permission == Stock &&
                 x.ResourceType == "module" && x.ResourceId == Guid.Empty, ct) ||
-            !await allowed.AnyAsync(ct))
+            !allPendingRedemptions && !allAdvertisements && !await allowed.AnyAsync(ct))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
         if (!RuntimeEnabled(permission))
@@ -145,15 +162,26 @@ internal sealed partial class AdminBrowserCatalog(WayhunterSharedDbContext db, I
         switch (operation)
         {
             case AdminBrowserRead.HunterQueue:
+            {
+                var hunterReviewWritesEnabled = configuration.GetValue<bool>("AdminBrowserAuth:EnableHunterReviewWrites");
                 return Results.Ok(await db.HunterSubmissions.AsNoTracking()
                     .Where(x => x.Status == HunterSubmissionStatus.PendingReview && allowed.Contains(x.Id))
                     .OrderBy(x => x.SubmittedAtUtc).ThenBy(x => x.Id)
-                    .Select(x => new { SubmissionId = x.Id, x.PlaceName, x.District, x.Status, x.CreatedAtUtc, x.SubmittedAtUtc })
+                    .Select(x => new { SubmissionId = x.Id, x.PlaceName, x.District, x.Description,
+                        x.Latitude, x.Longitude, x.GpsAccuracyMeters, x.LocationCapturedAtUtc,
+                        x.UserNameSnapshot, x.Status, x.CreatedAtUtc, x.SubmittedAtUtc,
+                        CanApprove = hunterReviewWritesEnabled && x.UserId != actor && grants.Any(g =>
+                            g.Permission == "hunter.verification.write" && g.ResourceType == "hunterSubmission" && g.ResourceId == x.Id),
+                        CanReject = hunterReviewWritesEnabled && x.UserId != actor && grants.Any(g =>
+                            g.Permission == "hunter.verification.write" && g.ResourceType == "hunterSubmission" && g.ResourceId == x.Id),
+                        HasVerifiedEvidence = db.HunterEvidence.Any(e => e.HunterSubmissionId == x.Id &&
+                            e.OwnerUserId == x.UserId && e.ProviderVerifiedAtUtc != null) })
                     .ToArrayAsync(ct));
+            }
             case AdminBrowserRead.Advertisements:
             case AdminBrowserRead.Advertisement:
             {
-                var ads = db.Advertisements.AsNoTracking().Where(x => allowed.Contains(x.Id))
+                var ads = db.Advertisements.AsNoTracking().Where(x => allAdvertisements || allowed.Contains(x.Id))
                     .Select(x => new { x.Id, x.Title, x.ImageUrl, x.DestinationUrl, x.StartAtUtc, x.EndAtUtc,
                         x.IsEnabled, x.Placement, x.Status });
                 if (operation == AdminBrowserRead.Advertisements)
@@ -166,7 +194,8 @@ internal sealed partial class AdminBrowserCatalog(WayhunterSharedDbContext db, I
             {
                 var inventory = db.SampleVoucherInventory.AvailableAt(now);
                 var requests = db.SampleVoucherRedemptionRequests.AsNoTracking()
-                    .Where(x => x.Status == SampleVoucherRequestStatusDraft.Pending && allowed.Contains(x.Id));
+                    .Where(x => x.Status == SampleVoucherRequestStatusDraft.Pending &&
+                        (allPendingRedemptions || allowed.Contains(x.Id)));
                 return await Page(requests.OrderBy(x => x.RequestedAtUtc).ThenBy(x => x.Id)
                     .Select(x => new { RequestId = x.Id, x.OfferId, x.CostCoins, x.RequestedAtUtc,
                         AvailableStock = inventory.Count(i => i.OfferId == x.OfferId) }), page, size, ct);
@@ -192,7 +221,12 @@ internal sealed partial class AdminBrowserCatalog(WayhunterSharedDbContext db, I
                 var id = RouteId(http, "hazardId");
                 var row = await db.HazardReports.AsNoTracking().SingleOrDefaultAsync(
                     x => x.Id == id && allowed.Contains(x.Id), ct);
-                return row is null ? Results.NotFound() : Results.Ok(AdminHazardDto.FromDomain(row));
+                if (row is null) return Results.NotFound();
+                var canModerate = configuration.GetValue<bool>("AdminBrowserAuth:EnableHazardModerationWrites") &&
+                    !string.Equals(row.ReporterUserId, actor, StringComparison.OrdinalIgnoreCase) &&
+                    await grants.AnyAsync(x => x.Permission == "hazards.moderation.write" &&
+                        x.ResourceType == "hazard" && x.ResourceId == id, ct);
+                return Results.Ok(AdminHazardDto.FromDomain(row) with { CanModerate = canModerate });
             }
             case AdminBrowserRead.Merchants:
                 return await Page(db.AdminMerchants.AsNoTracking().Where(x => allowed.Contains(x.Id))

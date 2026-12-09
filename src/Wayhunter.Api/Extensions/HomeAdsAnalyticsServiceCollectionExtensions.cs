@@ -29,6 +29,7 @@ public static class HomeAdsAnalyticsServiceCollectionExtensions
         services.TryAddScoped<
             IAdvertisementWriteRepository,
             AdvertisementRepository>();
+        services.TryAddScoped<IAdvertisementDraftImageRepository, AdvertisementRepository>();
 
         // Advertisement image-only persistence
         services.TryAddScoped<

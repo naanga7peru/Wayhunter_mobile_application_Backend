@@ -16,7 +16,16 @@ public sealed class MapsProviderOptions
 
     public bool EnablePlaces { get; set; }
 
+    // Local demo only. Independent of paid Places/geocoding credentials.
+    public bool EnableOverpassNearby { get; set; }
+
+    public string OverpassEndpoint { get; set; } = "https://overpass-api.de/api/interpreter";
+
     public bool EnableRoutes { get; set; }
+
+    // Supported values: Google or Mapbox. Google remains the default for
+    // existing environments that already configure its Routes API key.
+    public string RoutesProvider { get; set; } = "Google";
 
     // Load these from environment variables or
     // .NET User Secrets. Never commit real keys.
@@ -55,6 +64,12 @@ public sealed class MapsProviderOptions
         {
             errors.Add(
                 "Routes server API key is required.");
+        }
+
+        if (!string.Equals(RoutesProvider, "Google", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(RoutesProvider, "Mapbox", StringComparison.OrdinalIgnoreCase))
+        {
+            errors.Add("Routes provider must be Google or Mapbox.");
         }
 
         return errors;

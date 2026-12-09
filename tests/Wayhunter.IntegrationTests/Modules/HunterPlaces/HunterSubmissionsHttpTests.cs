@@ -93,6 +93,8 @@ public sealed class HunterSubmissionsHttpTests
     private sealed class DraftStore : IHunterDraftStore
     {
         public HunterSubmission? Created { get; private set; }
+        public Task<HunterDraftRequestDto?> FindOwnedDraftAsync(Guid submissionId, string ownerUserId,
+            CancellationToken cancellationToken = default) => Task.FromResult<HunterDraftRequestDto?>(null);
         public Task<HunterSubmission> CreateAsync(HunterSubmission submission, string keyHash, string requestDigest,
             CancellationToken cancellationToken = default)
         { Created = submission; return Task.FromResult(submission); }
@@ -177,6 +179,8 @@ public sealed class HunterSubmissionsHttpTests
             builder.Services.AddSingleton<IHunterEvidenceStore, EvidenceStore>();
             builder.Services.AddSingleton<Wayhunter.Application.Modules.HunterPlaces.Interfaces.IHunterMediaReceiptVerifier,
                 Wayhunter.Infrastructure.Integrations.HunterPlaces.DisabledHunterMediaReceiptVerifier>();
+            builder.Services.AddSingleton<Wayhunter.Api.Services.HunterPlaces.IHunterEvidenceUploadService,
+                TestHunterEvidenceUploadService>();
             builder.Services.AddScoped<HunterEvidenceService>();
             builder.Services.AddSingleton<IHunterSubmissionStatusTransitionStore, TransitionStore>();
             builder.Services.AddScoped<HunterSubmissionStatusTransitionService>();
@@ -294,6 +298,15 @@ public sealed class HunterSubmissionsHttpTests
         }
     }
 
+    private sealed class TestHunterEvidenceUploadService : Wayhunter.Api.Services.HunterPlaces.IHunterEvidenceUploadService
+    {
+        public Task<string> UploadAsync(Stream content, long length, string contentType, string ownerUserId,
+            Guid submissionId, Guid captureSessionId, HunterEvidenceType evidenceType,
+            CancellationToken cancellationToken) => Task.FromResult("test-receipt");
+
+        public Task DeleteOrphanAsync(string providerReceipt, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
     [Fact]
     public async Task Owner_ReturnsOnlyApprovedSubmissionProjection()
     {
@@ -332,16 +345,17 @@ public sealed class HunterSubmissionsHttpTests
     }
 
     [Fact]
-    public async Task M4OpenApiDocumentsAllTwelveOperations()
+    public async Task M4OpenApiDocumentsHunterOperations()
     {
         await using var fixture = new Fixture();
         var paths = fixture.OpenApiPaths.ToArray();
         Assert.Contains("/api/mobile/hunter/submissions", paths);
+        Assert.Contains("/api/mobile/hunter/submissions/{submissionId}/draft", paths);
         Assert.Contains("/api/mobile/hunter/submissions/{submissionId}/evidence", paths);
         Assert.Contains("/api/mobile/hunter/submissions/{submissionId}/submit", paths);
         Assert.Contains("/api/admin/hunter/submissions/{submissionId}/approve", paths);
         Assert.Contains("/api/admin/hunter/submissions/{submissionId}/reject", paths);
-        Assert.Equal(12, fixture.HunterOpenApiOperationCount);
+        Assert.Equal(13, fixture.HunterOpenApiOperationCount);
     }
 
     [Fact]

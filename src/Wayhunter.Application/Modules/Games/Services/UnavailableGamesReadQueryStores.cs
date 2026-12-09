@@ -13,7 +13,8 @@ public sealed class UnavailableGamesReadQueryStores :
 
     public Task<IReadOnlyList<PublicGameSummaryDto>> GetAvailableGamesAsync(
         DateTimeOffset nowUtc,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        string? district = null) =>
         Task.FromException<IReadOnlyList<PublicGameSummaryDto>>(Unavailable());
 
     public Task<PublicGameDetailsDto?> GetPublicGameAsync(

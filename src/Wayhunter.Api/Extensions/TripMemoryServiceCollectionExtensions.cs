@@ -2,6 +2,8 @@ using Wayhunter.Application.Modules.TripSafety.Memories;
 using Wayhunter.Infrastructure.Persistence.Repositories.TripSafety;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
+using Wayhunter.Api.Services.HunterPlaces;
 
 namespace Wayhunter.Api.Extensions;
 
@@ -25,7 +27,18 @@ public static class TripMemoryServiceCollectionExtensions
         {
             services.TryAddSingleton<ITripMemoryStore, UnavailableTripMemoryDependencies>();
         }
-        services.TryAddSingleton<ITripMemoryMediaProvider, UnavailableTripMemoryDependencies>();
+        if (configuration is not null)
+            services.AddOptions<CloudinaryHunterMediaOptions>()
+                .Bind(configuration.GetSection(CloudinaryHunterMediaOptions.SectionName));
+        services.AddHttpClient<CloudinaryTripMemoryMediaProvider>(client => client.Timeout = TimeSpan.FromMinutes(3));
+        services.TryAddSingleton<UnavailableTripMemoryDependencies>();
+        services.TryAddScoped<ITripMemoryMediaProvider>(provider =>
+        {
+            var options = provider.GetRequiredService<IOptions<CloudinaryHunterMediaOptions>>().Value;
+            return options.Enabled && options.IsValid
+                ? provider.GetRequiredService<CloudinaryTripMemoryMediaProvider>()
+                : provider.GetRequiredService<UnavailableTripMemoryDependencies>();
+        });
         return services;
     }
 
@@ -45,6 +58,7 @@ public static class TripMemoryServiceCollectionExtensions
         public Task<MemoryCleanupClaim?> ClaimCleanupAsync(TripMemoryMedia candidate, VerifiedMemoryAsset asset, CancellationToken ct) => throw new TripMemoryUnavailableException();
         public Task CompleteCleanupAsync(MemoryCleanupClaim claim, CancellationToken ct) => throw new TripMemoryUnavailableException();
         public Task<MemoryUploadGrant> IssueAsync(TripMemoryMedia operation, CancellationToken ct) => throw new TripMemoryUnavailableException();
+        public Task<VerifiedMemoryAsset> UploadDirectAsync(TripMemoryMedia operation, Stream content, CancellationToken ct) => throw new TripMemoryUnavailableException();
         public Task<VerifiedMemoryAsset?> InspectAsync(TripMemoryMedia operation, CancellationToken ct) => throw new TripMemoryUnavailableException();
         public Task<Stream> OpenVerifiedContentAsync(VerifiedMemoryAsset asset, CancellationToken ct) => throw new TripMemoryUnavailableException();
         public Task DeleteVerifiedVersionAsync(VerifiedMemoryAsset asset, CancellationToken ct) => throw new TripMemoryUnavailableException();

@@ -17,6 +17,19 @@ public sealed record CreateSampleVoucherRequest(
 
 public sealed record CancelSampleVoucherRequest(string Reason);
 
+public sealed record SampleVoucherRequestSummary(
+    Guid RequestId,
+    long CostCoins,
+    SampleVoucherRequestStatusDraft Status,
+    DateTimeOffset RequestedAtUtc);
+
+public sealed record SampleVoucherRequestPage(
+    string OwnerUserId,
+    int Page,
+    int PageSize,
+    int TotalCount,
+    IReadOnlyList<SampleVoucherRequestSummary> Items);
+
 public sealed record SampleVoucherRequestResponse(
     Guid RequestId,
     Guid OfferId,

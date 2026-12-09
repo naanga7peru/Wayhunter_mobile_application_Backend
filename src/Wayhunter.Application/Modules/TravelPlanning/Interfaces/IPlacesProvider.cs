@@ -22,7 +22,10 @@ public sealed record ExternalPlaceSuggestion(
     string Name,
     double Latitude,
     double Longitude,
-    string ProviderName
+    string ProviderName,
+    string? Address = null,
+    double? DistanceMeters = null,
+    string? Category = null
 );
 
 // Explicit result status for provider failures.

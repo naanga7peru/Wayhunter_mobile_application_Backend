@@ -257,6 +257,10 @@ public sealed class M3Ms07TripMemoryTests
         public byte[]? Content { get; set; }
         public Func<VerifiedMemoryAsset, VerifiedMemoryAsset> Alter { get; set; } = asset => asset;
 
+        public Task<VerifiedMemoryAsset> UploadDirectAsync(TripMemoryMedia operation, Stream content, CancellationToken ct) =>
+            Task.FromResult(Alter(new(operation.OperationId, operation.MemoryId, operation.OwnerUserId,
+                "test-object", "v1", operation.ContentType, operation.ContentLength, true, true)));
+
         public Task<MemoryUploadGrant> IssueAsync(TripMemoryMedia operation, CancellationToken ct)
         {
             if (Unavailable)

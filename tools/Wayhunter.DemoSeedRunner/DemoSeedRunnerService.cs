@@ -235,7 +235,7 @@ public sealed class DemoSeedRunnerService(DemoSeedOptions options)
                 continue;
             }
             var game = Game.CreateDraft(id, users[7 + i].UserId, $"Demo clue trail {i + 1}",
-                "Synthetic academic demo draft.", 60);
+                "Synthetic academic demo draft.", "Colombo", 60);
             var step = new GameStep(DemoSeedIds.GameStep(i), id, 1);
             var hint = new GameHint(DemoSeedIds.GameHint(i), step.Id, "Look for the marked public landmark.", null);
             game.ReplaceDraftStages(users[7 + i].UserId, [step], [hint]);

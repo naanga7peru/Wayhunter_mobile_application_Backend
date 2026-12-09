@@ -150,6 +150,12 @@ public sealed class TripHazardService
         return trip;
     }
 
+    public async Task EnsureReportAccessAsync(Guid tripPlanId, string? authenticatedUserId,
+        CancellationToken cancellationToken = default)
+    {
+        _ = await RequireTripAccessAsync(tripPlanId, authenticatedUserId, cancellationToken);
+    }
+
     // A community report always starts unverified.
     // No admin verification, GPS sharing or
     // public media access is created here.
@@ -186,6 +192,31 @@ public sealed class TripHazardService
             cancellationToken);
 
         return HazardWarningDto.FromDomain(hazard);
+    }
+
+    public async Task<HazardWarningDto> ReportVerifiedAsync(Guid tripPlanId, string authenticatedUserId,
+        double latitude, double longitude, string description, VerifiedHazardEvidence evidence,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(evidence);
+        if (evidence.ReporterUserId != authenticatedUserId || string.IsNullOrWhiteSpace(evidence.ProviderAssetId) ||
+            string.IsNullOrWhiteSpace(evidence.PrivateMediaReference) || evidence.SubmissionId == Guid.Empty ||
+            evidence.CaptureSessionId == Guid.Empty)
+            throw new ArgumentException("Invalid verified evidence.");
+        await RequireTripAccessAsync(tripPlanId, authenticatedUserId, cancellationToken);
+        var hazard = HazardReport.ReportWithEvidence(Guid.NewGuid(), authenticatedUserId,
+            _clock.GetUtcNow().ToUniversalTime(), evidence.CapturedAtUtc, latitude, longitude,
+            description, evidence.PrivateMediaReference);
+        await _hazards.AddVerifiedAsync(hazard, evidence, cancellationToken);
+        return HazardWarningDto.FromDomain(hazard);
+    }
+
+    public async Task<HazardWarningDto?> GetReporterStatusAsync(Guid hazardId, string actor,
+        CancellationToken cancellationToken = default)
+    {
+        var hazard = await _hazards.GetByIdAsync(hazardId, cancellationToken);
+        return hazard is not null && string.Equals(hazard.ReporterUserId, actor, StringComparison.Ordinal)
+            ? HazardWarningDto.FromDomain(hazard) : null;
     }
 
     // Return route-matched warnings only.
@@ -251,6 +282,153 @@ public sealed class TripHazardService
             : Array.Empty<HazardWarningDto>();
     }
 
+
+    public async Task<RouteProviderResult> PreviewAvoidingHazardsAsync(
+        Guid tripPlanId,
+        string authenticatedUserId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        RouteProviderResult Failure(string reason) =>
+            new(false,
+                Array.Empty<RouteWaypoint>(),
+                null,
+                null,
+                null,
+                reason);
+
+        var trip = await RequireTripAccessAsync(
+            tripPlanId,
+            authenticatedUserId,
+            cancellationToken);
+
+        var stops = trip.Stops
+            .OrderBy(stop => stop.OrderIndex)
+            .ToArray();
+
+        if (stops.Length < 2 ||
+            stops.Length > 25 ||
+            stops.Any(stop =>
+                !stop.Latitude.HasValue ||
+                !stop.Longitude.HasValue ||
+                !HazardRouteMatcher.IsValid(
+                    stop.Latitude.Value,
+                    stop.Longitude.Value)))
+        {
+            return Failure("INVALID_SAVED_ROUTE");
+        }
+
+        var waypoints = stops
+            .Select(stop => new RouteWaypoint(
+                stop.Latitude!.Value,
+                stop.Longitude!.Value))
+            .ToArray();
+
+        var original = await _routes.CalculateRouteAsync(
+            waypoints,
+            cancellationToken);
+
+        if (!original.IsSuccess ||
+            original.RouteGeometry is not { Count: >= 2 } ||
+            original.RouteGeometry.Count > 20000 ||
+            original.RouteGeometry.Any(point =>
+                point is null ||
+                !HazardRouteMatcher.IsValid(
+                    point.Latitude,
+                    point.Longitude)))
+        {
+            return Failure("ORIGINAL_ROUTE_UNAVAILABLE");
+        }
+
+        var now = _clock.GetUtcNow().ToUniversalTime();
+
+        var candidates = await _hazards.GetActiveAtAsync(
+            now,
+            cancellationToken);
+
+        var excluded = candidates
+            .Where(hazard =>
+                IsEligibleWarning(hazard, now) &&
+                hazard.Latitude.HasValue &&
+                hazard.Longitude.HasValue &&
+                HazardRouteMatcher.IsValid(
+                    hazard.Latitude.Value,
+                    hazard.Longitude.Value) &&
+                HazardRouteMatcher.IsWithinOneKilometer(
+                    original.RouteGeometry,
+                    hazard.Latitude.Value,
+                    hazard.Longitude.Value))
+            .Select(hazard => new RouteWaypoint(
+                hazard.Latitude!.Value,
+                hazard.Longitude!.Value))
+            .Distinct()
+            .Take(11)
+            .ToArray();
+
+        if (excluded.Length == 0)
+        {
+            return Failure("NO_ACTIVE_ROUTE_HAZARDS");
+        }
+
+        if (excluded.Length > 10)
+        {
+            return Failure("TOO_MANY_ROUTE_HAZARDS");
+        }
+
+        var alternative = await _routes.CalculateAvoidingAsync(
+            waypoints,
+            excluded,
+            cancellationToken);
+
+        if (!alternative.IsSuccess ||
+            alternative.RouteGeometry is not { Count: >= 2 } ||
+            alternative.RouteGeometry.Count > 20000 ||
+            alternative.RouteGeometry.Any(point =>
+                point is null ||
+                !HazardRouteMatcher.IsValid(
+                    point.Latitude,
+                    point.Longitude)))
+        {
+            return Failure("ALTERNATIVE_ROUTE_UNAVAILABLE");
+        }
+
+        if (alternative.DistanceKm is not double distance ||
+            !double.IsFinite(distance) ||
+            distance < 0 ||
+            alternative.EstimatedDurationMinutes is not double duration ||
+            !double.IsFinite(duration) ||
+            duration < 0)
+        {
+            return Failure("INVALID_ALTERNATIVE_ROUTE");
+        }
+
+        var remaining = await MatchWarningsAsync(
+            alternative.RouteGeometry,
+            cancellationToken);
+
+        if (remaining.Count != 0)
+        {
+            return Failure("ALTERNATIVE_STILL_NEAR_HAZARD");
+        }
+
+        if (excluded.Any(point =>
+            HazardRouteMatcher.IsWithinOneKilometer(
+                alternative.RouteGeometry,
+                point.Latitude,
+                point.Longitude)))
+        {
+            return Failure("ALTERNATIVE_STILL_NEAR_HAZARD");
+        }
+
+        await RequireTripAccessAsync(
+            tripPlanId,
+            authenticatedUserId,
+            cancellationToken);
+
+        return alternative;
+    }
+
     private async Task<IReadOnlyList<HazardWarningDto>> MatchWarningsAsync(
         IReadOnlyList<RouteWaypoint> geometry, CancellationToken cancellationToken)
     {
@@ -264,7 +442,7 @@ public sealed class TripHazardService
             .Where(hazard =>
                 hazard.Latitude.HasValue &&
                 hazard.Longitude.HasValue &&
-                hazard.IsWarningActive(now) &&
+                IsEligibleWarning(hazard, now) &&
                 HazardRouteMatcher.IsWithinOneKilometer(
                     geometry,
                     hazard.Latitude.Value,
@@ -275,6 +453,10 @@ public sealed class TripHazardService
 
         return warnings;
     }
+
+    private static bool IsEligibleWarning(HazardReport hazard, DateTimeOffset now) =>
+        hazard.Status == HazardStatus.Verified && hazard.IsWarningActive(now) &&
+        !(hazard.Description?.Contains("LOCAL DEMO TEST ONLY", StringComparison.OrdinalIgnoreCase) ?? false);
 
     // Caller must be authorized Admin by API layer.
 

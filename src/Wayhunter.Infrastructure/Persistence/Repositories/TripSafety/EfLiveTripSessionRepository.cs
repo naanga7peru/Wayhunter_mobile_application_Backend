@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Wayhunter.Application.Modules.TripSafety.Interfaces;
 using Wayhunter.Domain.Modules.TripSafety.Entities;
 using Wayhunter.Domain.Modules.TripSafety.Enums;
@@ -15,12 +16,15 @@ public sealed class EfLiveTripSessionRepository
     : ILiveTripSessionRepository
 {
     private readonly WayhunterSharedDbContext _dbContext;
+    private readonly IConfiguration? _configuration;
 
     public EfLiveTripSessionRepository(
-        WayhunterSharedDbContext dbContext)
+        WayhunterSharedDbContext dbContext,
+        IConfiguration? configuration = null)
     {
         _dbContext = dbContext
             ?? throw new ArgumentNullException(nameof(dbContext));
+        _configuration = configuration;
     }
 
     public async Task<LiveTripSession?> GetByIdAsync(
@@ -91,6 +95,10 @@ public sealed class EfLiveTripSessionRepository
         await _dbContext.LiveTripSessions.AddAsync(
             session,
             cancellationToken);
+
+        await AdminGroupSafetyGrantService.ProvisionAsync(
+            _dbContext, _configuration, session.TripPlanId,
+            session.SessionId, cancellationToken);
 
         await _dbContext.SaveChangesAsync(
             cancellationToken);

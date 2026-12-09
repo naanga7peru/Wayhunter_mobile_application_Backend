@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 using Wayhunter.Application.Modules.TripSafety.Interfaces;
 
@@ -20,12 +21,15 @@ public sealed class EfTripInvitationDecisionRepository
     : ITripInvitationDecisionRepository
 {
     private readonly WayhunterSharedDbContext _dbContext;
+    private readonly IConfiguration? _configuration;
 
     public EfTripInvitationDecisionRepository(
-        WayhunterSharedDbContext dbContext)
+        WayhunterSharedDbContext dbContext,
+        IConfiguration? configuration = null)
     {
         _dbContext = dbContext
             ?? throw new ArgumentNullException(nameof(dbContext));
+        _configuration = configuration;
     }
 
     public async Task<TripInvitation?> GetByIdAsync(
@@ -198,6 +202,20 @@ public sealed class EfTripInvitationDecisionRepository
             {
                 await _dbContext.SaveChangesAsync(
                     cancellationToken);
+
+                if (invitation.Status == TripInvitationStatus.Accepted)
+                {
+                    var sessions = await _dbContext.LiveTripSessions
+                        .Where(x => x.TripPlanId == invitation.TripPlanId &&
+                                    x.Status != LiveTripStatus.Finished)
+                        .Select(x => x.SessionId)
+                        .ToArrayAsync(cancellationToken);
+                    foreach (var sessionId in sessions)
+                        await AdminGroupSafetyGrantService.ProvisionAsync(
+                            _dbContext, _configuration, invitation.TripPlanId,
+                            sessionId, cancellationToken);
+                    await _dbContext.SaveChangesAsync(cancellationToken);
+                }
 
                 await transaction.CommitAsync(
                     cancellationToken);

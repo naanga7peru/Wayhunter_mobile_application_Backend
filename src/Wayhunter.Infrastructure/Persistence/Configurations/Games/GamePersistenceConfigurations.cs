@@ -37,6 +37,9 @@ public sealed class GameRowConfiguration
 
         b.Property(x => x.Title).HasMaxLength(150);
         b.Property(x => x.Description).HasMaxLength(2000);
+        b.Property(x => x.District).HasMaxLength(100);
+        b.Property(x => x.Latitude).HasColumnType("float");
+        b.Property(x => x.Longitude).HasColumnType("float");
         b.Property(x => x.FlagReason).HasMaxLength(1000);
         b.Property(x => x.RejectionReason).HasMaxLength(1000);
         b.Property(x => x.DisabledReason).HasMaxLength(1000);

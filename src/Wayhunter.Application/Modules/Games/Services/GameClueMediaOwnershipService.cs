@@ -28,6 +28,7 @@ public sealed class GameClueMediaOwnershipService
     public async Task ValidateCreatorClueMediaAsync(
         string creatorUserId,
         CreateGameDraftDto draft,
+        Guid gameId,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(creatorUserId))
@@ -41,10 +42,6 @@ public sealed class GameClueMediaOwnershipService
         // and required hints first.
         GameDraftValidator.Validate(draft);
 
-        // Avoid checking the same media ID repeatedly.
-        var checkedMediaIds = new HashSet<string>(
-            StringComparer.Ordinal);
-
         foreach (var stage in draft.Stages)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -55,8 +52,8 @@ public sealed class GameClueMediaOwnershipService
 
             var mediaId = stage.PhotoMediaId.Trim();
 
-            if (!checkedMediaIds.Add(mediaId))
-                continue;
+            if (gameId == Guid.Empty || stage.StepNumber <= 0)
+                throw new UnauthorizedAccessException("Game clue media requires an existing game and stage.");
 
             // The verifier must confirm:
             // - Media exists and is ready
@@ -65,8 +62,7 @@ public sealed class GameClueMediaOwnershipService
             // - Media is NOT private player proof
             var allowed = await _verifier
                 .IsUsableCreatorClueMediaAsync(
-                    mediaId,
-                    creatorUserId,
+                    new GameCreatorClueMediaScope(mediaId, creatorUserId, gameId, stage.StepNumber),
                     cancellationToken);
 
             if (!allowed)

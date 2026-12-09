@@ -29,6 +29,22 @@ public sealed class Game
 
     public string? Description { get; private set; }
 
+    public string? District { get; private set; }
+    public double? Latitude { get; private set; }
+    public double? Longitude { get; private set; }
+
+    public void SetDraftLocation(string actorUserId, double? latitude, double? longitude)
+    {
+        if (Status != GameStatus.Draft) throw new InvalidOperationException("Only draft games can be edited.");
+        if (!string.Equals(actorUserId, CreatorUserId, StringComparison.Ordinal)) throw new UnauthorizedAccessException();
+        if (latitude.HasValue != longitude.HasValue ||
+            latitude is double lat && (!double.IsFinite(lat) || lat is < -90 or > 90) ||
+            longitude is double lon && (!double.IsFinite(lon) || lon is < -180 or > 180))
+            throw new ArgumentException("Coordinates must be a valid latitude and longitude pair.");
+        Latitude = latitude;
+        Longitude = longitude;
+    }
+
     public int? DurationMinutes { get; private set; }
 
     public GameStatus Status { get; private set; }
@@ -111,6 +127,7 @@ public sealed class Game
         string creatorUserId,
         string? title,
         string? description,
+        string? district,
         int? durationMinutes,
         GameStatus status,
         DateTimeOffset? submittedAtUtc,
@@ -124,7 +141,9 @@ public sealed class Game
         DateTimeOffset? lastModeratedAtUtc,
         IReadOnlyList<GameStep> steps,
         IReadOnlyList<GameHint> hints,
-        byte[]? persistenceRevision = null)
+        byte[]? persistenceRevision = null,
+        double? latitude = null,
+        double? longitude = null)
     {
         ArgumentNullException.ThrowIfNull(steps);
         ArgumentNullException.ThrowIfNull(hints);
@@ -167,6 +186,9 @@ public sealed class Game
         {
             Title = title,
             Description = description,
+            District = district,
+            Latitude = latitude,
+            Longitude = longitude,
             DurationMinutes = durationMinutes,
             Status = status,
             SubmittedAtUtc = submittedAtUtc,
@@ -198,6 +220,7 @@ public sealed class Game
         string creatorUserId,
         string title,
         string? description,
+        string district,
         int durationMinutes)
     {
         var game = new Game(
@@ -210,6 +233,7 @@ public sealed class Game
             creatorUserId,
             title,
             description,
+            district,
             durationMinutes);
 
         return game;
@@ -223,6 +247,7 @@ public sealed class Game
         string actorUserId,
         string title,
         string? description,
+        string district,
         int durationMinutes)
     {
         if (Status != GameStatus.Draft)
@@ -259,8 +284,12 @@ public sealed class Game
                 nameof(durationMinutes),
                 "Game duration must be positive.");
 
+        if (string.IsNullOrWhiteSpace(district) || district.Trim().Length > 100)
+            throw new ArgumentException("A valid game district is required.", nameof(district));
+
         Title = cleanTitle;
         Description = cleanDescription;
+        District = district.Trim();
         DurationMinutes = durationMinutes;
     }
 

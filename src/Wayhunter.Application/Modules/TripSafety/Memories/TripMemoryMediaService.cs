@@ -10,6 +10,122 @@ public sealed class TripMemoryMediaService(
     private const int PhotoLimit = 5 * 1024 * 1024;
     private const int VideoLimit = 16 * 1024 * 1024;
 
+
+    public async Task<(Stream Content, string ContentType)>
+        OpenOwnedMediaAsync(
+            Guid tripId,
+            Guid memoryId,
+            string userId,
+            CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        TripMemoryService.ValidateId(tripId);
+        TripMemoryService.ValidateId(memoryId);
+
+        // Confirm authenticated ownership of trip and memory.
+
+        await memories.FindOwnedAsync(
+            tripId,
+            memoryId,
+            userId,
+            ct);
+
+        var asset = await store.ReadAttachedAssetAsync(
+            tripId,
+            memoryId,
+            userId,
+            ct);
+
+        if (asset is null)
+            throw new KeyNotFoundException(
+                "Attached memory media was not found.");
+
+        if (asset.MemoryId != memoryId ||
+            asset.OperationId == Guid.Empty ||
+            !string.Equals(
+                asset.OwnerUserId,
+                userId,
+                StringComparison.Ordinal) ||
+            !asset.IsPrivate ||
+            !asset.ContentDecoded)
+            throw new TripMemoryUnavailableException();
+
+        ValidateMedia(
+            asset.ContentType,
+            asset.ContentLength);
+
+        var content =
+            await provider.OpenVerifiedContentAsync(
+                asset,
+                ct);
+
+        try
+        {
+            if (content is null ||
+                !content.CanRead ||
+                !content.CanSeek ||
+                content.Length != asset.ContentLength)
+                throw new TripMemoryUnavailableException();
+
+            // Recheck authorization and attachment after download.
+
+            await memories.FindOwnedAsync(
+                tripId,
+                memoryId,
+                userId,
+                ct);
+
+            var latest = await store.ReadAttachedAssetAsync(
+                tripId,
+                memoryId,
+                userId,
+                ct);
+
+            if (latest != asset)
+                throw new TripMemoryUnavailableException();
+
+            ct.ThrowIfCancellationRequested();
+
+            content.Position = 0;
+
+            return (content, asset.ContentType);
+        }
+        catch
+        {
+            if (content is not null)
+                await content.DisposeAsync();
+
+            throw;
+        }
+    }
+
+    public async Task<TripMemoryMediaMetadata> UploadDirectAsync(Guid tripId, Guid memoryId, string userId,
+        Guid operationId, string? contentType, long contentLength, Stream content, CancellationToken ct)
+    {
+        TripMemoryService.ValidateId(operationId);
+        ValidateMedia(contentType, contentLength);
+        if (content is null || !content.CanRead) throw new ArgumentException("Media content is required.");
+        var memory = await memories.FindOwnedAsync(tripId, memoryId, userId, ct);
+        var operation = await store.ReserveMediaAsync(memory, new TripMemoryMedia(operationId, memoryId,
+            userId, contentType!, contentLength, clock.GetUtcNow(), TripMemoryMediaState.Pending), ct);
+        if (operation.OperationId != operationId || operation.MemoryId != memoryId ||
+            operation.OwnerUserId != userId || operation.ContentType != contentType ||
+            operation.ContentLength != contentLength)
+            throw new TripMemoryConflictException("The media operation does not match this upload.");
+        if (operation.State == TripMemoryMediaState.Attached)
+            return await store.ReadAttachedMediaAsync(memoryId, userId, ct)
+                ?? throw new TripMemoryUnavailableException();
+        if (operation.State != TripMemoryMediaState.Pending)
+            throw new TripMemoryConflictException("The media operation is closed.");
+
+        var asset = await provider.UploadDirectAsync(operation, content, ct);
+        if (!Matches(operation, asset) || !asset.ContentDecoded)
+            throw new TripMemoryConflictException("Private media could not be verified.");
+        await store.AttachAsync(memory, operation, asset, ct);
+        return new(asset.ContentType, asset.ContentLength);
+    }
+
     public async Task<MemoryUploadGrant> BeginAsync(Guid tripId, Guid memoryId, string userId, Guid operationId,
         string? contentType, long contentLength, CancellationToken ct)
     {

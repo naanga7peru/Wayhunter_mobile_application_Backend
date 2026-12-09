@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Data;
 using Wayhunter.Api.Authorization;
 using System.Security.Cryptography;
+using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http.Features;
@@ -12,6 +13,7 @@ using Microsoft.EntityFrameworkCore;
 using Wayhunter.Api.Contracts.Responses;
 using Wayhunter.Api.Services.IdentitySocial;
 using Wayhunter.Infrastructure.Persistence.DbContexts;
+using Wayhunter.Infrastructure.Persistence.Models.IdentitySocial;
 using Wayhunter.Domain.Modules.IdentitySocial.Enums;
 using Wayhunter.Domain.Modules.TravelPlanning.Enums;
 
@@ -59,15 +61,28 @@ public static class AdminBrowserAuthentication
     public static void UseAdminBrowserReads(this WebApplication app)
     {
         if (app.Services.GetService<BrowserRuntime>() is null ||
-            !app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableCatalogReads"))
+            (!app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableCatalogReads") &&
+             !app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableVoucherWrites") &&
+             !app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableGameReviewWrites") &&
+             !app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableUserModerationWrites") &&
+             !app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableHazardModerationWrites") &&
+             !app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableHunterReviewWrites") &&
+             !app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableAdvertisementWrites")))
             return;
 
         app.Use(async (http, next) =>
         {
             var request = http.Request;
             var operation = http.GetEndpoint()?.Metadata.GetMetadata<AdminBrowserReadAttribute>();
-            if (operation is null || !HttpMethods.IsGet(request.Method) ||
-                request.Headers.ContainsKey("Authorization") || !request.Cookies.TryGetValue(Cookie, out var token))
+            var write = http.GetEndpoint()?.Metadata.GetMetadata<AdminBrowserWriteAttribute>();
+            var isWrite = write is not null &&
+                (HttpMethods.IsPost(request.Method) ||
+                 (write.Permission == "advertisements.status.write" &&
+                  HttpMethods.IsPatch(request.Method)));
+            var isRead = operation is not null && HttpMethods.IsGet(request.Method) &&
+                app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableCatalogReads");
+            if ((!isRead && !isWrite) || request.Headers.ContainsKey("Authorization") ||
+                !request.Cookies.TryGetValue(Cookie, out var token))
             {
                 await next(http);
                 return;
@@ -84,8 +99,307 @@ public static class AdminBrowserAuthentication
                 return;
             }
 
+            var browserSessions = http.RequestServices.GetRequiredService<BrowserSessions>();
             var db = http.RequestServices.GetRequiredService<WayhunterSharedDbContext>();
-            if (operation.Operation is (AdminBrowserRead.DashboardRegistrations or AdminBrowserRead.DashboardPlannedTrips) &&
+            if (isWrite)
+            {
+                var gameReviewWrite = write!.Permission is "games.creation-queue.write" or
+                    "games.stage-proofs.write" or "games.completions.write";
+                var hazardWrite = write.Permission == "hazards.moderation.write";
+                var hunterWrite = write.Permission == "hunter.verification.write";
+                var advertisementWrite = write.Permission is
+                    "advertisements.draft.create" or
+                    "advertisements.status.write";
+
+                var writesEnabled = advertisementWrite
+                    ? app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableAdvertisementWrites") &&
+                      app.Environment.IsDevelopment() &&
+                      app.Configuration.GetValue<bool>("Advertisements:EnableSqlPersistence")
+                    : hazardWrite
+                    ? app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableHazardModerationWrites")
+                    : hunterWrite
+                    ? app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableHunterReviewWrites")
+                    : write.Permission == "users.moderation.write"
+                    ? app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableUserModerationWrites")
+                    : gameReviewWrite
+                    ? app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableGameReviewWrites")
+                    : app.Configuration.GetValue<bool>("AdminBrowserAuth:EnableVoucherWrites") &&
+                        write.Permission == "redemptions.request.write";
+                if (!writesEnabled)
+                {
+                    await Error(http, 503, "ADMIN_UNAVAILABLE", "The Admin action is unavailable.").ExecuteAsync(http);
+                    return;
+                }
+
+                var antiforgery = http.RequestServices.GetRequiredService<IAntiforgery>();
+                if (!request.Headers.TryGetValue(Csrf, out var csrfToken) || csrfToken.Count != 1 ||
+                    !await antiforgery.IsRequestValidAsync(http))
+                {
+                    await Error(http, 403, "ADMIN_REQUEST_DENIED", "Request denied.").ExecuteAsync(http);
+                    return;
+                }
+
+                var writeIdentity = await browserSessions.AuthorizeAsync(token, http.RequestAborted);
+                if (writeIdentity is null)
+                {
+                    await Error(http, 401, "ADMIN_SESSION_REQUIRED", "Sign in to continue.").ExecuteAsync(http);
+                    return;
+                }
+                if (!await browserSessions.IsAdminAsync(writeIdentity.UserId, http.RequestAborted))
+                {
+                    await Error(http, 403, "ADMIN_SESSION_DENIED", "Administrator access is unavailable.").ExecuteAsync(http);
+                    return;
+                }
+
+                var writeDb = http.RequestServices.GetRequiredService<WayhunterSharedDbContext>();
+                if (advertisementWrite)
+                {
+                    if (!writeDb.Database.IsSqlServer())
+                    {
+                        await Error(http, 503, "ADMIN_UNAVAILABLE",
+                            "Advertisement service unavailable.").ExecuteAsync(http);
+                        return;
+                    }
+
+                    var connection = writeDb.Database.GetDbConnection();
+
+                    if (!string.Equals(connection.DataSource,
+                            @"(localdb)\MSSQLLocalDB",
+                            StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(connection.Database,
+                            "Wayhunter_E2E_FlutterBackend",
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        await Error(http, 503, "ADMIN_UNAVAILABLE",
+                            "Advertisement service unavailable.").ExecuteAsync(http);
+                        return;
+                    }
+                }
+
+                var writeNow = DateTimeOffset.UtcNow;
+                var resourceType = "module";
+                var resourceId = Guid.Empty;
+
+                if (hazardWrite)
+                {
+                    if (!Guid.TryParse(
+                        request.RouteValues["hazardId"]?.ToString(),
+                        out resourceId) || resourceId == Guid.Empty)
+                    {
+                        await Error(http, 403, "ADMIN_ACCESS_DENIED",
+                            "Invalid hazard resource.").ExecuteAsync(http);
+                        return;
+                    }
+
+                    resourceType = "hazard";
+                }
+
+                if (hunterWrite)
+                {
+                    if (!Guid.TryParse(request.RouteValues["submissionId"]?.ToString(), out resourceId) ||
+                        resourceId == Guid.Empty)
+                    {
+                        await Error(http, 403, "ADMIN_ACCESS_DENIED", "Invalid Hunter submission resource.").ExecuteAsync(http);
+                        return;
+                    }
+                    resourceType = "hunterSubmission";
+                }
+
+                var hasWriteGrant = await writeDb.Set<AdminBrowserReadGrant>().AnyAsync(x =>
+                    x.UserId == writeIdentity.UserId && x.Permission == write!.Permission &&
+                    x.ResourceType == resourceType && x.ResourceId == resourceId && x.GrantedAtUtc <= writeNow &&
+                    x.RevokedAtUtc == null && (x.ExpiresAtUtc == null || x.ExpiresAtUtc > writeNow),
+                    http.RequestAborted);
+                if (!hasWriteGrant)
+                {
+                    await Error(http, 403, "ADMIN_ACCESS_DENIED", "This Admin action is not assigned to your account.").ExecuteAsync(http);
+                    return;
+                }
+
+                http.User = new ClaimsPrincipal(new ClaimsIdentity(
+                [
+                    new Claim(ClaimTypes.NameIdentifier, writeIdentity.UserId),
+                    new Claim("sub", writeIdentity.UserId),
+                    new Claim(ClaimTypes.Role, "Admin")
+                ], "WayhunterAdminBrowser"));
+                await next(http);
+                return;
+            }
+
+            if (operation?.Operation == AdminBrowserRead.HazardPhoto)
+            {
+                var identity = await browserSessions.AuthorizeAsync(token, http.RequestAborted);
+                if (identity is null)
+                {
+                    await Error(http, 401, "ADMIN_SESSION_REQUIRED", "Sign in to continue.").ExecuteAsync(http);
+                    return;
+                }
+                if (!await browserSessions.IsAdminAsync(identity.UserId, http.RequestAborted) ||
+                    !Guid.TryParse(request.RouteValues["hazardId"]?.ToString(), out var hazardId) || hazardId == Guid.Empty)
+                {
+                    await Error(http, 403, "ADMIN_ACCESS_DENIED", "Access denied.").ExecuteAsync(http);
+                    return;
+                }
+                var now = DateTimeOffset.UtcNow;
+                var allowed = await db.Set<AdminBrowserReadGrant>().AnyAsync(x =>
+                    x.UserId == identity.UserId && x.Permission == "hazards.read" &&
+                    x.ResourceType == "hazard" && x.ResourceId == hazardId && x.GrantedAtUtc <= now &&
+                    x.RevokedAtUtc == null && (x.ExpiresAtUtc == null || x.ExpiresAtUtc > now), http.RequestAborted);
+                if (!allowed)
+                {
+                    await Error(http, 403, "ADMIN_ACCESS_DENIED", "Access denied.").ExecuteAsync(http);
+                    return;
+                }
+                http.User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, identity.UserId), new Claim("sub", identity.UserId),
+                 new Claim(ClaimTypes.Role, "Admin")], "WayhunterAdminBrowser"));
+                await next(http);
+                return;
+            }
+
+            if (operation?.Operation == AdminBrowserRead.GameCreatorPicture)
+            {
+                var pictureCt = http.RequestAborted;
+
+                var identity = await browserSessions.AuthorizeAsync(token, pictureCt);
+
+                if (identity is null)
+                {
+                    await Error(http, 401, "ADMIN_SESSION_REQUIRED",
+                        "Sign in to continue.").ExecuteAsync(http);
+                    return;
+                }
+
+                if (!await browserSessions.IsAdminAsync(identity.UserId, pictureCt) ||
+                    !Guid.TryParse(request.RouteValues["gameId"]?.ToString(), out var gameId) ||
+                    gameId == Guid.Empty)
+                {
+                    await Error(http, 403, "ADMIN_ACCESS_DENIED",
+                        "Access denied.").ExecuteAsync(http);
+                    return;
+                }
+
+                if (!db.Database.IsSqlServer())
+                {
+                    await Error(http, 503, "ADMIN_UNAVAILABLE",
+                        "The Admin service is unavailable.").ExecuteAsync(http);
+                    return;
+                }
+
+                var now = DateTimeOffset.UtcNow;
+
+                var allowed = await db.Set<AdminBrowserReadGrant>()
+                    .AsNoTracking()
+                    .AnyAsync(x =>
+                        x.UserId == identity.UserId &&
+                        x.Permission == "games.creation-queue.read" &&
+                        x.GrantedAtUtc <= now &&
+                        x.RevokedAtUtc == null &&
+                        (x.ExpiresAtUtc == null || x.ExpiresAtUtc > now) &&
+                        (
+                            (x.ResourceType == "game" && x.ResourceId == gameId) ||
+                            (x.ResourceType == "module" && x.ResourceId == Guid.Empty)
+                        ), pictureCt);
+
+                if (!allowed)
+                {
+                    await Error(http, 403, "ADMIN_ACCESS_DENIED",
+                        "Game picture access is not assigned to your account.")
+                        .ExecuteAsync(http);
+                    return;
+                }
+
+                http.User = new ClaimsPrincipal(new ClaimsIdentity(
+                [
+                    new Claim(ClaimTypes.NameIdentifier, identity.UserId),
+                    new Claim("sub", identity.UserId),
+                    new Claim(ClaimTypes.Role, "Admin")
+                ], "WayhunterAdminBrowser"));
+
+                await next(http);
+                return;
+            }
+
+            if (operation?.Operation == AdminBrowserRead.HunterEvidence)
+            {
+                var identity = await browserSessions.AuthorizeAsync(token, http.RequestAborted);
+                if (identity is null)
+                {
+                    await Error(http, 401, "ADMIN_SESSION_REQUIRED", "Sign in to continue.").ExecuteAsync(http);
+                    return;
+                }
+                if (!await browserSessions.IsAdminAsync(identity.UserId, http.RequestAborted) ||
+                    !Guid.TryParse(request.RouteValues["submissionId"]?.ToString(), out var submissionId) || submissionId == Guid.Empty)
+                {
+                    await Error(http, 403, "ADMIN_ACCESS_DENIED", "Access denied.").ExecuteAsync(http);
+                    return;
+                }
+                var now = DateTimeOffset.UtcNow;
+                var allowed = await db.Set<AdminBrowserReadGrant>().AsNoTracking().AnyAsync(x =>
+                    x.UserId == identity.UserId && x.Permission == "hunter.verification.read" &&
+                    x.ResourceType == "hunterSubmission" && x.ResourceId == submissionId &&
+                    x.GrantedAtUtc <= now && x.RevokedAtUtc == null &&
+                    (x.ExpiresAtUtc == null || x.ExpiresAtUtc > now), http.RequestAborted);
+                if (!allowed)
+                {
+                    await Error(http, 403, "ADMIN_ACCESS_DENIED", "Access denied.").ExecuteAsync(http);
+                    return;
+                }
+                http.User = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim(ClaimTypes.NameIdentifier, identity.UserId), new Claim("sub", identity.UserId),
+                 new Claim(ClaimTypes.Role, "Admin")], "WayhunterAdminBrowser"));
+                await next(http);
+                return;
+            }
+
+            // Game review endpoints execute their MVC controller after this browser session
+            // bridge has checked the active Admin role and exact module permission. They must
+            // not be projected through the generic catalog reader.
+            if (operation?.Operation is AdminBrowserRead.GameStageProofs or AdminBrowserRead.GameCompletions or AdminBrowserRead.GameLeaderboard or AdminBrowserRead.GameInventory)
+            {
+                var identity = await browserSessions.AuthorizeAsync(token, http.RequestAborted);
+                if (identity is null)
+                {
+                    await Error(http, 401, "ADMIN_SESSION_REQUIRED", "Sign in to continue.").ExecuteAsync(http);
+                    return;
+                }
+                if (!await browserSessions.IsAdminAsync(identity.UserId, http.RequestAborted))
+                {
+                    await Error(http, 403, "ADMIN_SESSION_DENIED", "Administrator access is unavailable.").ExecuteAsync(http);
+                    return;
+                }
+
+                var requiredPermission = operation.Operation switch
+                {
+                    AdminBrowserRead.GameStageProofs => "games.stage-proofs.read",
+                    AdminBrowserRead.GameCompletions => "games.completions.read",
+                    AdminBrowserRead.GameLeaderboard => "games.leaderboard.read",
+                    AdminBrowserRead.GameInventory => "games.inventory.read",
+                    _ => throw new InvalidOperationException("Unsupported game read operation.")
+                };
+                var hasReadGrant = await db.Set<AdminBrowserReadGrant>().AnyAsync(x =>
+                    x.UserId == identity.UserId && x.Permission == requiredPermission &&
+                    x.ResourceType == "module" && x.ResourceId == Guid.Empty &&
+                    x.GrantedAtUtc <= DateTimeOffset.UtcNow && x.RevokedAtUtc == null &&
+                    (x.ExpiresAtUtc == null || x.ExpiresAtUtc > DateTimeOffset.UtcNow),
+                    http.RequestAborted);
+                if (!hasReadGrant)
+                {
+                    await Error(http, 403, "ADMIN_ACCESS_DENIED", "Game review access is not assigned to your account.").ExecuteAsync(http);
+                    return;
+                }
+
+                http.User = new ClaimsPrincipal(new ClaimsIdentity(
+                [
+                    new Claim(ClaimTypes.NameIdentifier, identity.UserId),
+                    new Claim("sub", identity.UserId),
+                    new Claim(ClaimTypes.Role, "Admin")
+                ], "WayhunterAdminBrowser"));
+                await next(http);
+                return;
+            }
+
+            if (operation?.Operation is (AdminBrowserRead.DashboardRegistrations or AdminBrowserRead.DashboardPlannedTrips) &&
                 (!app.Environment.IsDevelopment() || !db.Database.IsSqlServer() ||
                     !AdminBrowserCatalog.IsAllowedRegistrationDatabase(db.Database.GetConnectionString(),
                         app.Configuration["AdminBrowserAuth:DashboardAnalyticsLocalDbInstance"])))
@@ -108,16 +422,15 @@ public static class AdminBrowserAuthentication
                 {
                     db.ChangeTracker.Clear();
                     await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
-                    var sessions = http.RequestServices.GetRequiredService<BrowserSessions>();
-                    var identity = await sessions.AuthorizeAsync(token, ct);
+                    var identity = await browserSessions.AuthorizeAsync(token, ct);
                     if (identity is null)
                         return Error(http, 401, "ADMIN_SESSION_REQUIRED", "Sign in to continue.");
-                    if (!await sessions.IsAdminAsync(identity.UserId, ct))
+                    if (!await browserSessions.IsAdminAsync(identity.UserId, ct))
                         return Error(http, 403, "ADMIN_SESSION_DENIED", "Administrator access is unavailable.");
 
                     var catalog = http.RequestServices.GetRequiredService<AdminBrowserCatalog>();
                     var clock = http.RequestServices.GetRequiredService<TimeProvider>();
-                    var read = await catalog.ReadAsync(http, operation.Operation, identity.UserId, clock.GetUtcNow(), ct);
+                    var read = await catalog.ReadAsync(http, operation!.Operation, identity.UserId, clock.GetUtcNow(), ct);
                     await tx.CommitAsync(ct);
                     return read;
                 });
@@ -372,10 +685,122 @@ public static class AdminBrowserAuthentication
                 : null;
         }
 
-        private Task<string[]> PermissionsAsync(string userId, CancellationToken ct) =>
-            configuration.GetValue<bool>("AdminBrowserAuth:EnableCatalogReads") && db.Database.IsSqlServer()
-                ? catalog.PermissionsAsync(userId, clock.GetUtcNow(), ct)
-                : Task.FromResult(Array.Empty<string>());
+        private async Task<string[]> PermissionsAsync(string userId, CancellationToken ct)
+        {
+            var permissions = await ExistingPermissionsAsync(userId, ct);
+
+            if (configuration.GetValue<bool>("AdminBrowserAuth:EnableAdvertisementWrites") &&
+                configuration.GetValue<bool>("Advertisements:EnableSqlPersistence") &&
+                db.Database.IsSqlServer())
+            {
+                var advertisementConnection = db.Database.GetDbConnection();
+
+                if (string.Equals(advertisementConnection.DataSource,
+                        @"(localdb)\MSSQLLocalDB",
+                        StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(advertisementConnection.Database,
+                        "Wayhunter_E2E_FlutterBackend",
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    var advertisementNow = clock.GetUtcNow();
+
+                    var advertisementPermissions = await db.Set<AdminBrowserReadGrant>()
+                        .AsNoTracking()
+                        .Where(x => x.UserId == userId &&
+                            x.ResourceType == "module" &&
+                            x.ResourceId == Guid.Empty &&
+                            x.GrantedAtUtc <= advertisementNow &&
+                            x.RevokedAtUtc == null &&
+                            (x.ExpiresAtUtc == null || x.ExpiresAtUtc > advertisementNow) &&
+                            (x.Permission == "advertisements.draft.create" ||
+                             x.Permission == "advertisements.status.write"))
+                        .Select(x => x.Permission)
+                        .Distinct()
+                        .ToArrayAsync(ct);
+
+                    permissions = permissions.Concat(advertisementPermissions)
+                        .Distinct(StringComparer.Ordinal).ToArray();
+                }
+            }
+
+            var hazardEnabled = configuration.GetValue<bool>("AdminBrowserAuth:EnableHazardModerationWrites");
+            var hunterEnabled = configuration.GetValue<bool>("AdminBrowserAuth:EnableHunterReviewWrites");
+            if ((!hazardEnabled && !hunterEnabled) ||
+                !db.Database.IsSqlServer())
+                return permissions;
+
+            var connection = db.Database.GetDbConnection();
+
+            if (!string.Equals(connection.DataSource,
+                    @"(localdb)\MSSQLLocalDB",
+                    StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(connection.Database,
+                    "Wayhunter_E2E_FlutterBackend",
+                    StringComparison.OrdinalIgnoreCase))
+                return permissions;
+
+            var now = clock.GetUtcNow();
+
+            var resourceWrites = await db.Set<AdminBrowserReadGrant>()
+                .AsNoTracking()
+                .Where(x =>
+                    x.UserId == userId &&
+                    x.ResourceId != Guid.Empty &&
+                    x.GrantedAtUtc <= now &&
+                    x.RevokedAtUtc == null &&
+                    (x.ExpiresAtUtc == null || x.ExpiresAtUtc > now) &&
+                    (hazardEnabled && x.Permission == "hazards.moderation.write" && x.ResourceType == "hazard" ||
+                     hunterEnabled && x.Permission == "hunter.verification.write" && x.ResourceType == "hunterSubmission"))
+                .Select(x => x.Permission).Distinct().ToArrayAsync(ct);
+
+            return permissions.Concat(resourceWrites).Distinct(StringComparer.Ordinal).ToArray();
+        }
+
+        private async Task<string[]> ExistingPermissionsAsync(string userId, CancellationToken ct)
+        {
+            var permissions = configuration.GetValue<bool>("AdminBrowserAuth:EnableCatalogReads") &&
+                db.Database.IsSqlServer()
+                ? await catalog.PermissionsAsync(userId, clock.GetUtcNow(), ct)
+                : Array.Empty<string>();
+
+            if (!configuration.GetValue<bool>("AdminBrowserAuth:EnableVoucherWrites") || !db.Database.IsSqlServer())
+            {
+                if (!configuration.GetValue<bool>("AdminBrowserAuth:EnableGameReviewWrites") &&
+                    !configuration.GetValue<bool>("AdminBrowserAuth:EnableUserModerationWrites") || !db.Database.IsSqlServer())
+                    return permissions;
+                return await AppendBrowserWritesAsync(permissions, userId, ct);
+            }
+
+            var now = DateTimeOffset.UtcNow;
+            var canWriteRedemptions = await db.Set<AdminBrowserReadGrant>().AnyAsync(x =>
+                x.UserId == userId && x.Permission == "redemptions.request.write" &&
+                x.ResourceType == "module" && x.ResourceId == Guid.Empty &&
+                x.GrantedAtUtc <= now && x.RevokedAtUtc == null &&
+                (x.ExpiresAtUtc == null || x.ExpiresAtUtc > now), ct);
+            if (canWriteRedemptions)
+                permissions = permissions.Append("redemptions.request.write").Distinct(StringComparer.Ordinal).ToArray();
+            return configuration.GetValue<bool>("AdminBrowserAuth:EnableGameReviewWrites") ||
+                configuration.GetValue<bool>("AdminBrowserAuth:EnableUserModerationWrites")
+                ? await AppendBrowserWritesAsync(permissions, userId, ct) : permissions;
+        }
+
+        private async Task<string[]> AppendBrowserWritesAsync(string[] permissions, string userId, CancellationToken ct)
+        {
+            var now = clock.GetUtcNow();
+            var gameWritesEnabled = configuration.GetValue<bool>("AdminBrowserAuth:EnableGameReviewWrites");
+            var moderationWritesEnabled = configuration.GetValue<bool>("AdminBrowserAuth:EnableUserModerationWrites");
+            var gamePermissions = await db.Set<AdminBrowserReadGrant>().AsNoTracking()
+                .Where(x => x.UserId == userId && x.ResourceType == "module" && x.ResourceId == Guid.Empty &&
+                    x.GrantedAtUtc <= now && x.RevokedAtUtc == null &&
+                    (x.ExpiresAtUtc == null || x.ExpiresAtUtc > now) &&
+                    ((gameWritesEnabled &&
+                      (x.Permission == "games.creation-queue.write" || x.Permission == "games.stage-proofs.write" ||
+                       x.Permission == "games.completions.write")) ||
+                     (moderationWritesEnabled &&
+                      x.Permission == "users.moderation.write")))
+                .Select(x => x.Permission).ToArrayAsync(ct);
+            return permissions.Concat(gamePermissions).Distinct(StringComparer.Ordinal).ToArray();
+        }
 
         public async Task<bool> IsAdminAsync(string userId, CancellationToken ct)
         {

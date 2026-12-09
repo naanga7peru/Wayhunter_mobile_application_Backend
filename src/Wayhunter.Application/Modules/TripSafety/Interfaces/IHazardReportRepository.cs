@@ -9,8 +9,14 @@ using Wayhunter.Domain.Modules.TripSafety.Enums;
 
 namespace Wayhunter.Application.Modules.TripSafety.Interfaces;
 
+public sealed record VerifiedHazardEvidence(string ReporterUserId, string ProviderAssetId,
+    string PrivateMediaReference, Guid SubmissionId, Guid CaptureSessionId, DateTimeOffset CapturedAtUtc);
+
 public interface IHazardReportRepository
 {
+    Task AddVerifiedAsync(HazardReport hazard, VerifiedHazardEvidence evidence,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Verified hazard evidence storage is unavailable.");
     Task<HazardReportPage> GetAdminPageAsync(
         int offset,
         int pageSize,

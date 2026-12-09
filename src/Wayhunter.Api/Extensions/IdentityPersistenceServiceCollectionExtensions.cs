@@ -43,19 +43,20 @@ public static class IdentityPersistenceServiceCollectionExtensions
         services.TryAddSingleton(_ => new IdentityOtpVerifier(
             configuration["Authentication:Jwt:SigningSecret"] ?? string.Empty));
         services.AddHttpClient<ResendPasswordResetEmailSender>();
-        services.TryAddScoped<IPasswordResetEmailSender>(sp =>
-            sp.GetRequiredService<ResendPasswordResetEmailSender>());
         if (string.Equals(configuration["Identity:Email:Provider"], "GmailSmtp", StringComparison.OrdinalIgnoreCase))
         {
             services.TryAddSingleton<IGmailSmtpTransport, GmailSmtpTransport>();
             services.TryAddSingleton<GmailSmtpSender>();
             services.TryAddScoped<IIdentityOtpEmailSender, GmailSmtpIdentityOtpEmailSender>();
+            services.TryAddScoped<IPasswordResetEmailSender, GmailSmtpPasswordResetEmailSender>();
         }
         else
         {
             services.AddHttpClient<ResendIdentityOtpEmailSender>();
             services.TryAddScoped<IIdentityOtpEmailSender>(sp =>
                 sp.GetRequiredService<ResendIdentityOtpEmailSender>());
+            services.TryAddScoped<IPasswordResetEmailSender>(sp =>
+                sp.GetRequiredService<ResendPasswordResetEmailSender>());
         }
 
         services.TryAddScoped<

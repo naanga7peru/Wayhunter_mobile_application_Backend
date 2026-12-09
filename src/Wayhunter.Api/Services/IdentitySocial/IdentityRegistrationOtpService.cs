@@ -238,6 +238,15 @@ public sealed class IdentityRegistrationOtpService
 
                 challenge.ConsumeAfterExternalVerification(now);
                 account.ActivateAfterVerifiedOtp(now);
+
+                await AdminUserDirectoryGrantService.ProvisionAsync(
+                    _db,
+                    _services.GetRequiredService<IConfiguration>(),
+                    _services.GetRequiredService<IHostEnvironment>(),
+                    account.UserId,
+                    now,
+                    cancellationToken);
+
                 await _db.SaveChangesAsync(cancellationToken);
                 return new VerifyTransactionResult(
                     new IdentityFlowResult(204,

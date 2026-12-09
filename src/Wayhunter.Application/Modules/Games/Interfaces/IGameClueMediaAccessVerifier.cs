@@ -5,6 +5,9 @@ using System.Threading.Tasks;
 
 namespace Wayhunter.Application.Modules.Games.Interfaces;
 
+public sealed record GameCreatorClueMediaScope(
+    string MediaId, string CreatorUserId, Guid GameId, int StepNumber);
+
 public interface IGameClueMediaAccessVerifier
 {
     // Return true only when:
@@ -17,7 +20,6 @@ public interface IGameClueMediaAccessVerifier
     // Return false for unknown or unauthorized assets.
 
     Task<bool> IsUsableCreatorClueMediaAsync(
-        string mediaAssetId,
-        string creatorUserId,
+        GameCreatorClueMediaScope scope,
         CancellationToken cancellationToken = default);
 }
