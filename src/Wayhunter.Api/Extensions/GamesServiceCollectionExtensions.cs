@@ -152,6 +152,19 @@ public static class GamesServiceCollectionExtensions
         {
             services.AddGamesSqlPersistence(configuration);
 
+            // Explicitly opt in to durable, read-only Admin review in Production.
+            // Never register attempt writers, proof upload or review decision stores here.
+            if (environment?.IsProduction() == true &&
+                configuration.GetValue<bool>("Games:EnableAdminReviewReads"))
+            {
+                services.RemoveAll<IGamePendingStageProofQueryStore>();
+                services.AddScoped<IGamePendingStageProofQueryStore, SqlGamePendingStageProofQueryStore>();
+                services.RemoveAll<IGamePendingCompletionQueryStore>();
+                services.AddScoped<IGamePendingCompletionQueryStore, SqlGamePendingCompletionQueryStore>();
+                services.AddHttpClient<CloudinaryGameProofCaptureVerifier>(client =>
+                    client.Timeout = TimeSpan.FromMinutes(3));
+            }
+
             if (environment?.IsDevelopment() == true && configuration.GetValue<bool>("Games:EnableCreatorPictureUploads"))
             {
                 services.AddScoped<SqlGameCreatorPictureStore>();
