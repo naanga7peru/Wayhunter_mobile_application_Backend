@@ -189,6 +189,31 @@ public static class GamesServiceCollectionExtensions
             }
 
             // Attempt writes are a separately opted-in local development
+
+
+// Explicit production opt-in for durable game start and stage reads.
+if (environment?.IsProduction() == true &&
+    configuration.GetValue<bool>(SqlAttemptWriterFlag) &&
+    configuration.GetValue<bool>("Games:EnableProductionAttemptWriter") &&
+    configuration.GetValue<bool>("Identity:EnableSharedAuthentication"))
+{
+    services.TryAddScoped<SqlGameAttemptRepository>();
+
+    services.RemoveAll<IStartGameAttemptStore>();
+    services.AddScoped<IStartGameAttemptStore>(sp =>
+        sp.GetRequiredService<SqlGameAttemptRepository>());
+
+    services.TryAddScoped<SqlGamesReadRepository>();
+
+    services.RemoveAll<ICurrentGameStageQueryStore>();
+    services.AddScoped<ICurrentGameStageQueryStore>(sp =>
+        sp.GetRequiredService<SqlGamesReadRepository>());
+
+    services.AddHttpClient<CloudinaryGameProofCaptureVerifier>(client =>
+        client.Timeout = TimeSpan.FromMinutes(3));
+}
+
+
             // capability. Production and other environments remain fail-closed.
             if (environment?.IsDevelopment() == true &&
                 configuration.GetValue<bool>(SqlAttemptWriterFlag))
