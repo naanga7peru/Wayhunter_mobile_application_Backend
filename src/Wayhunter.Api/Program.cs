@@ -423,6 +423,32 @@ builder.Services.AddTripSafetyBatch2Services(builder.Configuration);
 builder.AddAdminBrowserAuthentication();
 var app = builder.Build();
 
+// Render Admin HTTPS diagnostics (temporary; does not change authentication).
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path == "/api/admin/auth/session")
+    {
+        var expectedOrigins = app.Configuration
+            .GetSection("AdminBrowserAuth:AllowedOrigins")
+            .Get<string[]>() ?? [];
+        var requestOrigin = $"https://{context.Request.Host}";
+
+        app.Logger.LogInformation(
+            "Admin HTTPS check: Scheme={Scheme}, Host={Host}, ProxyIP={ProxyIP}, ForwardedHttps={ForwardedHttps}, HostAllowed={HostAllowed}, HasOriginHeader={HasOriginHeader}, OriginMatches={OriginMatches}, CrossSite={CrossSite}, HasAuthorization={HasAuthorization}",
+            context.Request.Scheme,
+            context.Request.Host.Value,
+            context.Connection.RemoteIpAddress,
+            context.Request.Headers["X-Forwarded-Proto"].ToString() == "https",
+            expectedOrigins.Contains(requestOrigin, StringComparer.Ordinal),
+            context.Request.Headers.ContainsKey("Origin"),
+            context.Request.Headers.Origin.ToString() == requestOrigin,
+            context.Request.Headers["Sec-Fetch-Site"].ToString() == "cross-site",
+            context.Request.Headers.ContainsKey("Authorization"));
+    }
+
+    await next(context);
+});
+
 app.UseMiddleware<
     Wayhunter.Api.Middleware.CorrelationIdMiddleware>();
 
