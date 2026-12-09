@@ -87,6 +87,9 @@ public sealed class AvailableGamesQueryTests
         Assert.Equal(
             GameStatus.Published,
             approvedGame.Status);
+
+        Assert.Single(await query.GetAvailableGamesAsync(nowUtc, district: "jaffna"));
+        Assert.Empty(await query.GetAvailableGamesAsync(nowUtc, district: "Mannar"));
     }
 
     private static async Task<Game> SubmitGameAsync(
@@ -99,6 +102,7 @@ public sealed class AvailableGamesQueryTests
             "creator-001",
             title,
             "Find the hidden treasure",
+            "Jaffna",
             60);
 
         var step = new GameStep(

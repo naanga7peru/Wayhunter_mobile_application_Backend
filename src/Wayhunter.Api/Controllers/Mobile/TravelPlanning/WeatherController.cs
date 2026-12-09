@@ -1,4 +1,4 @@
-﻿using System.Threading;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -17,7 +17,8 @@ namespace Wayhunter.Api.Controllers.Mobile.TravelPlanning;
 public sealed class WeatherController(
     WeatherCacheService weather,
     WeatherForecastService forecast,
-    [FromKeyedServices("weather")] InMemoryTravelProviderQuota quota) : ControllerBase
+    [FromKeyedServices("weather")] InMemoryTravelProviderQuota quota,
+    Microsoft.Extensions.Options.IOptions<Wayhunter.Infrastructure.Integrations.Weather.WeatherProviderOptions> weatherOptions) : ControllerBase
 {
     [HttpGet]
     public async Task<IActionResult> Get(
@@ -50,7 +51,7 @@ public sealed class WeatherController(
         return result is null ? Unavailable() : Ok(new
         {
             result.Status, result.Latitude, result.Longitude, result.RetrievedAtUtc,
-            providerName = "OpenWeatherMap",
+            providerName = weatherOptions.Value.IsOpenMeteo ? "OpenMeteo" : "OpenWeatherMap",
             result.Forecasts
         });
     }

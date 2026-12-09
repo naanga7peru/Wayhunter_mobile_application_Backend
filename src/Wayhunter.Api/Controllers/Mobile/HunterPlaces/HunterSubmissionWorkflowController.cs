@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Wayhunter.Api.Authorization;
 using Wayhunter.Api.Contracts;
 using Wayhunter.Api.Contracts.Responses;
@@ -8,6 +9,9 @@ using Wayhunter.Application.Modules.HunterPlaces.Dtos;
 using Wayhunter.Application.Modules.HunterPlaces.Interfaces;
 using Wayhunter.Application.Modules.HunterPlaces.Services;
 using Wayhunter.Domain.Modules.HunterPlaces.Enums;
+using Wayhunter.Domain.Modules.IdentitySocial.Enums;
+using Wayhunter.Infrastructure.Persistence.DbContexts;
+using Wayhunter.Infrastructure.Persistence.Models.IdentitySocial;
 
 namespace Wayhunter.Api.Controllers.Mobile.HunterPlaces;
 
@@ -20,14 +24,15 @@ public sealed class HunterSubmissionWorkflowController : ControllerBase
 {
     private readonly ITrustedIdentityAccountReader _accounts;
     private readonly HunterEvidenceService _evidence;
-    private readonly IHunterEvidenceStore _evidenceStore;
     private readonly HunterSubmissionStatusService _status;
     private readonly HunterSubmissionStatusTransitionService _transitions;
+    private readonly ILogger<HunterSubmissionWorkflowController> _logger;
 
     public HunterSubmissionWorkflowController(ITrustedIdentityAccountReader accounts,
-        HunterEvidenceService evidence, IHunterEvidenceStore evidenceStore,
-        HunterSubmissionStatusService status, HunterSubmissionStatusTransitionService transitions)
-    { _accounts = accounts; _evidence = evidence; _evidenceStore = evidenceStore; _status = status; _transitions = transitions; }
+        HunterEvidenceService evidence,
+        HunterSubmissionStatusService status, HunterSubmissionStatusTransitionService transitions,
+        ILogger<HunterSubmissionWorkflowController> logger)
+    { _accounts = accounts; _evidence = evidence; _status = status; _transitions = transitions; _logger = logger; }
 
     [HttpPost("{submissionId:guid}/evidence")]
     public async Task<IActionResult> BindEvidence(Guid submissionId,
@@ -63,20 +68,22 @@ public sealed class HunterSubmissionWorkflowController : ControllerBase
             if (!TrustedIdentityAccessContract.IsActiveAccountOwner(userId, account)) return Unauthorized();
             var own = await _status.GetMySubmissionAsync(userId, submissionId, cancellationToken);
             if (own is null) return NotFound(ApiErrorResponse.Create("hunter_submission_not_found", "Submission was not found.", HttpContext.TraceIdentifier));
-            var evidenceComplete = await _evidenceStore.HasCompleteVerifiedEvidenceAsync(submissionId, userId, cancellationToken);
-            if (!evidenceComplete && !_evidence.IsProviderConfigured)
-                return StatusCode(503, ApiErrorResponse.Create("hunter_media_unavailable", "Trusted private media verification is not configured.", HttpContext.TraceIdentifier));
-            if (!evidenceComplete)
-                return Conflict(ApiErrorResponse.Create("hunter_evidence_incomplete", "Complete verified video and photo evidence is required.", HttpContext.TraceIdentifier));
             if (own.Status == HunterSubmissionStatus.PendingReview) return Ok(own);
             if (own.Status != HunterSubmissionStatus.Draft) return Conflict(ApiErrorResponse.Create("hunter_submission_not_eligible", "Submission is not a Draft.", HttpContext.TraceIdentifier));
             if (!await _transitions.SubmitDraftAsync(submissionId, cancellationToken))
                 return Conflict(ApiErrorResponse.Create("hunter_submission_conflict", "Submission changed before it could be submitted.", HttpContext.TraceIdentifier));
             return Ok(await _status.GetMySubmissionAsync(userId, submissionId, cancellationToken));
         }
+        catch (HunterEvidenceIncompleteException ex)
+        { return Conflict(ApiErrorResponse.Create("hunter_evidence_incomplete", ex.Message, HttpContext.TraceIdentifier)); }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch (Exception)
-        { return StatusCode(503, ApiErrorResponse.Create("hunter_submission_unavailable", "Submission could not be completed.", HttpContext.TraceIdentifier)); }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "Hunter submission {SubmissionId} could not be queued. TraceId={TraceId}",
+                submissionId, HttpContext.TraceIdentifier);
+            return StatusCode(503, ApiErrorResponse.Create("hunter_submission_unavailable", "Submission could not be completed.", HttpContext.TraceIdentifier));
+        }
     }
 }
 
@@ -86,13 +93,17 @@ public sealed class HunterSubmissionWorkflowController : ControllerBase
 public sealed class AdminHunterReviewController : ControllerBase
 {
     private readonly IHunterReviewService _review;
-    public AdminHunterReviewController(IHunterReviewService review) => _review = review;
+    private readonly WayhunterSharedDbContext _db;
+    public AdminHunterReviewController(IHunterReviewService review, WayhunterSharedDbContext db)
+    { _review = review; _db = db; }
 
     [HttpPost("{submissionId:guid}/approve")]
+    [AdminBrowserWrite("hunter.verification.write")]
     public Task<IActionResult> Approve(Guid submissionId, [FromBody] HunterReviewActionRequest? request,
         CancellationToken cancellationToken) => Review(submissionId, HunterSubmissionStatus.Approved, request, cancellationToken);
 
     [HttpPost("{submissionId:guid}/reject")]
+    [AdminBrowserWrite("hunter.verification.write")]
     public Task<IActionResult> Reject(Guid submissionId, [FromBody] HunterReviewActionRequest request,
         CancellationToken cancellationToken) => Review(submissionId, HunterSubmissionStatus.Rejected, request, cancellationToken);
 
@@ -103,6 +114,20 @@ public sealed class AdminHunterReviewController : ControllerBase
         if (!TrustedIdentityAccessContract.TryResolveUserId(User, out var reviewer)) return Unauthorized();
         try
         {
+            var now = DateTimeOffset.UtcNow;
+            if (!await _db.Users.AsNoTracking().AnyAsync(x => x.UserId == reviewer &&
+                    x.Status == UserAccountStatus.Active && x.DeletionRequestedAtUtc == null, token) ||
+                !await _db.UserRoleAssignments.AsNoTracking().AnyAsync(x => x.UserId == reviewer &&
+                    x.Role == "Admin" && x.Status == "Active" && x.RevokedAtUtc == null, token) ||
+                !await _db.Set<AdminBrowserReadGrant>().AsNoTracking().AnyAsync(x =>
+                    x.UserId == reviewer && x.Permission == "hunter.verification.write" &&
+                    x.ResourceType == "hunterSubmission" && x.ResourceId == id &&
+                    x.GrantedAtUtc <= now && x.RevokedAtUtc == null &&
+                    (x.ExpiresAtUtc == null || x.ExpiresAtUtc > now), token)) return Forbid();
+            var owner = await _db.HunterSubmissions.AsNoTracking()
+                .Where(x => x.Id == id).Select(x => x.UserId).SingleOrDefaultAsync(token);
+            if (owner is null) return NotFound();
+            if (string.Equals(owner, reviewer, StringComparison.OrdinalIgnoreCase)) return Forbid();
             var result = await _review.ReviewAsync(reviewer,
                 new HunterReviewRequestDto { HunterSubmissionId = id, ResultingStatus = status, Reason = body?.Reason }, token);
             return Ok(result);

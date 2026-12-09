@@ -94,7 +94,9 @@ public sealed class M4DisposableSqlDraftHttpTests
             var input = new HunterDraftRequestDto
             {
                 PlaceName = "Disposable SQL Draft", ClaimedDistrict = "Jaffna",
-                Latitude = 9.66, Longitude = 80.0
+                Latitude = 9.66, Longitude = 80.0,
+                Description = "Test-only draft details", GpsAccuracyMeters = 12,
+                LocationCapturedAtUtc = now.AddMinutes(-1)
             };
             var concurrent = await Task.WhenAll(
                 client.PostAsJsonAsync("/api/mobile/hunter/submissions", input),
@@ -114,7 +116,22 @@ public sealed class M4DisposableSqlDraftHttpTests
             input.PlaceName = "Updated SQL Draft";
             using var updated = await client.PutAsJsonAsync($"/api/mobile/hunter/submissions/{response.SubmissionId:D}", input);
             Assert.Equal(HttpStatusCode.NoContent, updated.StatusCode);
+            var draftPath = $"/api/mobile/hunter/submissions/{response.SubmissionId:D}/draft";
+            using var read = await client.GetAsync(draftPath);
+            Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+            Assert.True(read.Headers.CacheControl?.NoStore);
+            var loaded = await read.Content.ReadFromJsonAsync<HunterDraftRequestDto>();
+            Assert.NotNull(loaded);
+            Assert.Equal(input.PlaceName, loaded.PlaceName);
+            Assert.Equal(input.ClaimedDistrict, loaded.ClaimedDistrict);
+            Assert.Equal(input.Description, loaded.Description);
+            Assert.Equal(input.Latitude, loaded.Latitude);
+            Assert.Equal(input.Longitude, loaded.Longitude);
+            Assert.Equal(input.GpsAccuracyMeters, loaded.GpsAccuracyMeters);
+            Assert.Equal(input.LocationCapturedAtUtc, loaded.LocationCapturedAtUtc);
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", foreign.UserId);
+            using var foreignRead = await client.GetAsync(draftPath);
+            Assert.Equal(HttpStatusCode.NotFound, foreignRead.StatusCode);
             using var foreignUpdate = await client.PutAsJsonAsync($"/api/mobile/hunter/submissions/{response.SubmissionId:D}", input);
             Assert.Equal(HttpStatusCode.NotFound, foreignUpdate.StatusCode);
 
@@ -129,7 +146,16 @@ public sealed class M4DisposableSqlDraftHttpTests
                 Assert.Equal(response.SubmissionId, marker.ResourceId);
                 Assert.Equal(64, marker.KeyHash.Length);
                 Assert.NotEqual(key, marker.KeyHash);
+                await verify.HunterSubmissions.Where(x => x.Id == response.SubmissionId)
+                    .ExecuteUpdateAsync(update => update.SetProperty(
+                        x => x.Status, Wayhunter.Domain.Modules.HunterPlaces.Enums.HunterSubmissionStatus.PendingReview));
             }
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", owner.UserId);
+            using var submittedRead = await client.GetAsync(draftPath);
+            Assert.Equal(HttpStatusCode.NotFound, submittedRead.StatusCode);
+            client.DefaultRequestHeaders.Authorization = null;
+            using var anonymousRead = await client.GetAsync(draftPath);
+            Assert.Equal(HttpStatusCode.Unauthorized, anonymousRead.StatusCode);
             await app.StopAsync();
         }
         finally

@@ -64,8 +64,7 @@ public sealed class NearbyPlacesControllerTests
 
         var options = Options.Create(new MapsProviderOptions
         {
-            EnablePlaces = enabled,
-            PlacesServerApiKey = "fake-test-key"
+            EnableOverpassNearby = enabled
         });
 
         var controller = new NearbyPlacesController(

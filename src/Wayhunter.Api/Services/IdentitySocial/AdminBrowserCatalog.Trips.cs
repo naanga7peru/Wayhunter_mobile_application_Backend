@@ -20,6 +20,9 @@ internal sealed partial class AdminBrowserCatalog
 
         if (!configuration.GetValue<bool>("AdminBrowserAuth:EnableAuditedTripReads"))
             return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        if (operation != AdminBrowserRead.Trips &&
+            !configuration.GetValue<bool>("AdminBrowserAuth:EnableAuditedGroupSafetyReads"))
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
         if (!Guid.TryParseExact(actor, "D", out var actorId) || actorId == Guid.Empty)
             return Results.StatusCode(StatusCodes.Status403Forbidden);
         if (!TryPageValue(http, "page", 1, out var page) || !TryPageValue(http, "pageSize", 20, out var size) ||
@@ -43,6 +46,13 @@ internal sealed partial class AdminBrowserCatalog
                 return Results.BadRequest();
             trip = id;
         }
+        string? statusFilter = null;
+        if (operation == AdminBrowserRead.Trips && http.Request.Query.TryGetValue("status", out var statusInput))
+        {
+            if (statusInput.Count != 1 || statusInput[0] is not ("active" or "completed"))
+                return Results.BadRequest();
+            statusFilter = statusInput[0];
+        }
 
         // Use the same serializable transaction as cookie, session and role validation.
         // The middleware commits successfully before executing the buffered result.
@@ -57,6 +67,9 @@ internal sealed partial class AdminBrowserCatalog
             command.Parameters.Add(new SqlParameter("@SessionId", SqlDbType.UniqueIdentifier) { Value = (object?)session ?? DBNull.Value });
         command.Parameters.Add(new SqlParameter("@Page", SqlDbType.Int) { Value = page });
         command.Parameters.Add(new SqlParameter("@PageSize", SqlDbType.Int) { Value = size });
+        if (operation == AdminBrowserRead.Trips)
+            command.Parameters.Add(new SqlParameter("@StatusFilter", SqlDbType.VarChar, 16)
+                { Value = (object?)statusFilter ?? DBNull.Value });
 
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct))
@@ -76,7 +89,8 @@ internal sealed partial class AdminBrowserCatalog
             var items = new List<ScopedTrip>();
             while (await reader.ReadAsync(ct))
                 items.Add(new(reader.GetGuid(0), reader.GetInt32(1), DateOnly.FromDateTime(reader.GetDateTime(2)),
-                    DateOnly.FromDateTime(reader.GetDateTime(3)), reader.GetInt32(4)));
+                    DateOnly.FromDateTime(reader.GetDateTime(3)), reader.GetInt32(4),
+                    reader.IsDBNull(5) ? null : reader.GetInt32(5)));
             return Results.Ok(new { items, totalCount, hasNext });
         }
 
@@ -104,7 +118,8 @@ internal sealed partial class AdminBrowserCatalog
             reader.GetFieldValue<DateTimeOffset>(4), reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5),
             reader.GetInt32(6));
 
-    private sealed record ScopedTrip(Guid TripId, int DraftStatus, DateOnly StartDate, DateOnly EndDate, int PlannedStopCount);
+    private sealed record ScopedTrip(Guid TripId, int DraftStatus, DateOnly StartDate, DateOnly EndDate,
+        int PlannedStopCount, int? SessionStatus);
     private sealed record ScopedSession(Guid TripPlanId, Guid SessionId, int TripStatus, int SessionStatus,
         DateTimeOffset StartedAtUtc, DateTimeOffset? FinishedAtUtc, int ActiveParticipantCount);
 }

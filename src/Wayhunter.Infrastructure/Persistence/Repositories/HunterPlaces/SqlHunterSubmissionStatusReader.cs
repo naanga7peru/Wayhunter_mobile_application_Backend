@@ -45,9 +45,21 @@ public sealed class SqlHunterSubmissionStatusReader
                 OwnerUserId = x.UserId,
                 PlaceName = x.PlaceName,
                 District = x.District,
+                Description = x.Description,
+                Latitude = x.Latitude,
+                Longitude = x.Longitude,
+                GpsAccuracyMeters = x.GpsAccuracyMeters,
+                LocationCapturedAtUtc = x.LocationCapturedAtUtc,
                 Status = x.Status,
                 CreatedAtUtc = x.CreatedAtUtc,
-                SubmittedAtUtc = x.SubmittedAtUtc
+                SubmittedAtUtc = x.SubmittedAtUtc,
+                HasVerifiedVideo = _db.HunterEvidence.Any(e => e.HunterSubmissionId == x.Id && e.OwnerUserId == x.UserId && e.EvidenceType == HunterEvidenceType.Guided360Video && e.ProviderVerifiedAtUtc != null && e.CaptureSessionId != null && e.ProviderAssetIdHash != null && e.ProviderReceiptDigest != null),
+                HasVerifiedPhoto = _db.HunterEvidence.Any(e => e.HunterSubmissionId == x.Id && e.OwnerUserId == x.UserId && e.EvidenceType == HunterEvidenceType.LivePhoto && e.ProviderVerifiedAtUtc != null && e.CaptureSessionId != null && e.ProviderAssetIdHash != null && e.ProviderReceiptDigest != null),
+                ReviewReason = x.Status == HunterSubmissionStatus.Rejected
+                    ? _db.HunterReviewDecisions.Where(d => d.HunterSubmissionId == x.Id &&
+                        d.ResultingStatus == HunterSubmissionStatus.Rejected)
+                        .OrderByDescending(d => d.ReviewedAtUtc).Select(d => d.Reason).FirstOrDefault()
+                    : null
             })
             .SingleOrDefaultAsync(cancellationToken);
     }
@@ -75,9 +87,24 @@ public sealed class SqlHunterSubmissionStatusReader
                 OwnerUserId = x.UserId,
                 PlaceName = x.PlaceName,
                 District = x.District,
+                Description = x.Description,
+                Latitude = x.Latitude,
+                Longitude = x.Longitude,
+                GpsAccuracyMeters = x.GpsAccuracyMeters,
+                LocationCapturedAtUtc = x.LocationCapturedAtUtc,
                 Status = x.Status,
                 CreatedAtUtc = x.CreatedAtUtc,
-                SubmittedAtUtc = x.SubmittedAtUtc
+                SubmittedAtUtc = x.SubmittedAtUtc,
+                HasVerifiedVideo = _db.HunterEvidence.Any(e => e.HunterSubmissionId == x.Id && e.OwnerUserId == x.UserId && e.EvidenceType == HunterEvidenceType.Guided360Video && e.ProviderVerifiedAtUtc != null && e.CaptureSessionId != null && e.ProviderAssetIdHash != null && e.ProviderReceiptDigest != null),
+                HasVerifiedPhoto = _db.HunterEvidence.Any(e => e.HunterSubmissionId == x.Id && e.OwnerUserId == x.UserId && e.EvidenceType == HunterEvidenceType.LivePhoto && e.ProviderVerifiedAtUtc != null && e.CaptureSessionId != null && e.ProviderAssetIdHash != null && e.ProviderReceiptDigest != null),
+                ReviewReason = x.Status == HunterSubmissionStatus.Rejected
+                    ? _db.HunterReviewDecisions.Where(d => d.HunterSubmissionId == x.Id &&
+                        d.ResultingStatus == HunterSubmissionStatus.Rejected)
+                        .OrderByDescending(d => d.ReviewedAtUtc).Select(d => d.Reason).FirstOrDefault()
+                    : null,
+                HasVerifiedEvidence = _db.HunterEvidence.Any(e => e.HunterSubmissionId == x.Id &&
+                    e.OwnerUserId == x.UserId && e.ProviderVerifiedAtUtc != null &&
+                    e.CaptureSessionId != null && e.ProviderAssetIdHash != null && e.ProviderReceiptDigest != null)
             })
             .ToArrayAsync(cancellationToken);
     }

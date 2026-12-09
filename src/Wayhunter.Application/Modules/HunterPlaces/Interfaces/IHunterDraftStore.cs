@@ -5,6 +5,7 @@ namespace Wayhunter.Application.Modules.HunterPlaces.Interfaces;
 
 public interface IHunterDraftStore
 {
+    Task<HunterDraftRequestDto?> FindOwnedDraftAsync(Guid submissionId, string ownerUserId, CancellationToken cancellationToken = default);
     Task<HunterSubmission> CreateAsync(HunterSubmission submission, string keyHash, string requestDigest, CancellationToken cancellationToken = default);
     Task<HunterDraftUpdateResult> UpdateDraftAsync(Guid submissionId, string ownerUserId, HunterDraftRequestDto request, CancellationToken cancellationToken = default);
     Task<HunterDraftDeleteResult> DeleteDraftAsync(Guid submissionId, string ownerUserId, CancellationToken cancellationToken = default);

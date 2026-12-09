@@ -13,6 +13,7 @@ namespace Wayhunter.UnitTests.Modules.Games;
 public sealed class GameClueMediaOwnershipServiceTests
 {
     private const string CreatorId = "creator-001";
+    private static readonly Guid GameId = Guid.NewGuid();
 
     private static CreateGameDraftDto NewDraft(
         params GameDraftStageDto[] stages)
@@ -20,6 +21,7 @@ public sealed class GameClueMediaOwnershipServiceTests
         return new CreateGameDraftDto(
             "Jaffna Treasure Hunt",
             "Find the hidden places",
+            "Jaffna",
             60,
             stages);
     }
@@ -41,16 +43,15 @@ public sealed class GameClueMediaOwnershipServiceTests
         }
 
         public Task<bool> IsUsableCreatorClueMediaAsync(
-            string mediaAssetId,
-            string creatorUserId,
+            GameCreatorClueMediaScope scope,
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            Calls.Add((mediaAssetId, creatorUserId));
+            Calls.Add((scope.MediaId, scope.CreatorUserId));
 
             return Task.FromResult(
-                _allowedMedia.Contains(mediaAssetId));
+                _allowedMedia.Contains(scope.MediaId));
         }
     }
 
@@ -68,7 +69,7 @@ public sealed class GameClueMediaOwnershipServiceTests
                 1, "Find the first location", null));
 
         await service.ValidateCreatorClueMediaAsync(
-            CreatorId, draft);
+            CreatorId, draft, GameId);
 
         Assert.Empty(verifier.Calls);
     }
@@ -89,7 +90,7 @@ public sealed class GameClueMediaOwnershipServiceTests
                 1, null, "photo-owned-001"));
 
         await service.ValidateCreatorClueMediaAsync(
-            CreatorId, draft);
+            CreatorId, draft, GameId);
 
         var call = Assert.Single(verifier.Calls);
 
@@ -118,7 +119,7 @@ public sealed class GameClueMediaOwnershipServiceTests
         await Assert.ThrowsAsync<
             UnauthorizedAccessException>(
             () => service.ValidateCreatorClueMediaAsync(
-                CreatorId, draft));
+                CreatorId, draft, GameId));
 
         Assert.Single(verifier.Calls);
     }
@@ -126,7 +127,7 @@ public sealed class GameClueMediaOwnershipServiceTests
     // TEST 04 - Duplicate photo
 
     [Fact]
-    public async Task DuplicateMedia_ShouldBeCheckedOnce()
+    public async Task DuplicateMedia_ShouldBeCheckedForEachStage()
     {
         var verifier = new FakeMediaVerifier();
         verifier.Allow("photo-001");
@@ -141,9 +142,9 @@ public sealed class GameClueMediaOwnershipServiceTests
                 2, "Second clue", "photo-001"));
 
         await service.ValidateCreatorClueMediaAsync(
-            CreatorId, draft);
+            CreatorId, draft, GameId);
 
-        Assert.Single(verifier.Calls);
+        Assert.Equal(2, verifier.Calls.Count);
     }
 
     // TEST 05 - Different photos
@@ -166,7 +167,7 @@ public sealed class GameClueMediaOwnershipServiceTests
                 2, null, "photo-002"));
 
         await service.ValidateCreatorClueMediaAsync(
-            CreatorId, draft);
+            CreatorId, draft, GameId);
 
         Assert.Equal(2, verifier.Calls.Count);
     }
@@ -186,7 +187,7 @@ public sealed class GameClueMediaOwnershipServiceTests
 
         await Assert.ThrowsAsync<ArgumentException>(
             () => service.ValidateCreatorClueMediaAsync(
-                " ", draft));
+                " ", draft, GameId));
 
         Assert.Empty(verifier.Calls);
     }
@@ -209,7 +210,7 @@ public sealed class GameClueMediaOwnershipServiceTests
 
         await Assert.ThrowsAsync<ArgumentException>(
             () => service.ValidateCreatorClueMediaAsync(
-                CreatorId, draft));
+                CreatorId, draft, GameId));
 
         Assert.Empty(verifier.Calls);
     }
@@ -230,7 +231,7 @@ public sealed class GameClueMediaOwnershipServiceTests
                 1, null, "  photo-001  "));
 
         await service.ValidateCreatorClueMediaAsync(
-            CreatorId, draft);
+            CreatorId, draft, GameId);
 
         var call = Assert.Single(verifier.Calls);
 
@@ -260,6 +261,7 @@ public sealed class GameClueMediaOwnershipServiceTests
             () => service.ValidateCreatorClueMediaAsync(
                 CreatorId,
                 draft,
+                GameId,
                 cancellation.Token));
 
         Assert.Empty(verifier.Calls);

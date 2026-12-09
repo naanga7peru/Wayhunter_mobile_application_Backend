@@ -26,32 +26,45 @@ public static class TravelPlanningServiceCollectionExtensions
             {
                 AllowAutoRedirect = false
             });
+        services.AddHttpClient<MapboxRoutesProvider>()
+            .ConfigurePrimaryHttpMessageHandler(() => new System.Net.Http.HttpClientHandler
+            {
+                AllowAutoRedirect = false
+            });
         services.AddScoped<PreviewTripRouteService>(sp =>
-            new PreviewTripRouteService(sp.GetRequiredService<GoogleRoutesProvider>()));
+        {
+            var settings = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<MapsProviderOptions>>().Value;
+            IRoutesProvider provider = string.Equals(
+                settings.RoutesProvider,
+                "Mapbox",
+                StringComparison.OrdinalIgnoreCase)
+                ? sp.GetRequiredService<MapboxRoutesProvider>()
+                : sp.GetRequiredService<GoogleRoutesProvider>();
+            return new PreviewTripRouteService(provider);
+        });
         services.AddSingleton<InMemoryRoutePreviewDailyQuota>(
             _ => new InMemoryRoutePreviewDailyQuota(TimeProvider.System));
 
         services.AddKeyedSingleton("place-picker", (_, _) => new InMemoryTravelProviderQuota(TimeProvider.System));
         services.AddKeyedSingleton("weather", (_, _) => new InMemoryTravelProviderQuota(TimeProvider.System));
 
-        services.AddHttpClient<GooglePlacePickerProvider>()
+        services.AddHttpClient<MapboxPlacePickerProvider>()
             .ConfigurePrimaryHttpMessageHandler(() => new System.Net.Http.HttpClientHandler
             {
                 AllowAutoRedirect = false
             });
-        services.AddScoped<IPlacesProvider>(sp => sp.GetRequiredService<GooglePlacePickerProvider>());
-        services.AddScoped<IPlaceDetailsProvider>(sp => sp.GetRequiredService<GooglePlacePickerProvider>());
+        services.AddScoped<IPlacesProvider>(sp => sp.GetRequiredService<MapboxPlacePickerProvider>());
+        services.AddScoped<IPlaceDetailsProvider>(sp => sp.GetRequiredService<MapboxPlacePickerProvider>());
 
-        // M2-MS08: Google Nearby Places - server-side
-        services.AddHttpClient<
-                INearbyPlacesProvider,
-                GoogleNearbyPlacesProvider>()
+        // Demo POI discovery uses OSM; Mapbox remains the map/search/route provider.
+        services.AddMemoryCache();
+        services.AddHttpClient<OverpassNearbyPlacesProvider>()
             .ConfigurePrimaryHttpMessageHandler(() => new System.Net.Http.HttpClientHandler
             {
-                // Nearby requests carry the server-only Maps key. Never
-                // forward it automatically to a redirect destination.
                 AllowAutoRedirect = false
             });
+        services.AddScoped<INearbyPlacesProvider>(sp =>
+            sp.GetRequiredService<OverpassNearbyPlacesProvider>());
 
         services.AddScoped<NearbyPlaceSearchService>();
 

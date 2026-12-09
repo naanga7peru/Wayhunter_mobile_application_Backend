@@ -60,6 +60,7 @@ public sealed class SampleVoucherAdminController : ControllerBase
             User, request, cancellationToken));
 
     [HttpPost("requests/{requestId:guid}/approve")]
+    [AdminBrowserWrite("redemptions.request.write")]
     public async Task<ActionResult<SampleVoucherRequestResponse>>
         Approve(
             Guid requestId,
@@ -69,6 +70,7 @@ public sealed class SampleVoucherAdminController : ControllerBase
             User, requestId, decision, cancellationToken));
 
     [HttpPost("requests/{requestId:guid}/reject")]
+    [AdminBrowserWrite("redemptions.request.write")]
     public async Task<ActionResult<SampleVoucherRequestResponse>>
         Reject(
             Guid requestId,
@@ -78,6 +80,7 @@ public sealed class SampleVoucherAdminController : ControllerBase
             User, requestId, decision, cancellationToken));
 
     [HttpPost("requests/{requestId:guid}/issue")]
+    [AdminBrowserWrite("redemptions.request.write")]
     public async Task<ActionResult<SampleVoucherIssuanceResponse>>
         Issue(
             Guid requestId,

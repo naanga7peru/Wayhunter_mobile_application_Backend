@@ -72,6 +72,7 @@ public sealed class SqlGameRepository
             creatorUserId: row.CreatorUserId,
             title: row.Title,
             description: row.Description,
+            district: row.District,
             durationMinutes: row.DurationMinutes,
             status: row.Status,
             submittedAtUtc: row.SubmittedAtUtc,
@@ -90,7 +91,9 @@ public sealed class SqlGameRepository
                 x.GameStepId,
                 x.TextHint,
                 x.PhotoMediaId)).ToArray(),
-            persistenceRevision: row.RowVersion);
+            persistenceRevision: row.RowVersion,
+            latitude: row.Latitude,
+            longitude: row.Longitude);
 
         RememberVersion(game, row.RowVersion);
         game.RefreshPersistenceRevision(row.RowVersion);
@@ -320,34 +323,35 @@ public sealed class SqlGameRepository
                 throw new InvalidOperationException(
                     "Only draft games can replace stages or hints.");
 
-            // Delete child records first because all FKs
-            // use DeleteBehavior.NoAction.
-            _db.GameHints.RemoveRange(existingHints);
-            await _db.SaveChangesAsync(cancellationToken);
-
-            _db.GameSteps.RemoveRange(existingSteps);
-            await _db.SaveChangesAsync(cancellationToken);
-
-            _db.GameSteps.AddRange(
-                game.DraftSteps.Select(x => new GameStepRow
+            var removed = existingSteps.Where(old => !game.DraftSteps.Any(x => x.Id == old.Id)).ToArray();
+            if (removed.Length > 0 &&
+                (existingHints.Any(h => removed.Any(s => s.Id == h.GameStepId) && h.PhotoMediaId != null) ||
+                 await _db.GameAttempts.AnyAsync(x => x.GameId == game.Id, cancellationToken) ||
+                 await _db.GameProofEvidence.AnyAsync(x => x.GameId == game.Id, cancellationToken)))
+                throw new InvalidOperationException("Stages with protected evidence or attempts cannot be removed.");
+            foreach (var oldHint in existingHints)
+            {
+                var replacement = game.DraftHints.SingleOrDefault(x => x.Id == oldHint.Id);
+                if (replacement is null)
                 {
-                    Id = x.Id,
-                    GameId = x.GameId,
-                    StepNumber = x.StepNumber
-                }));
-
-            await _db.SaveChangesAsync(cancellationToken);
-
-            _db.GameHints.AddRange(
-                game.DraftHints.Select(x => new GameHintRow
+                    if (oldHint.PhotoMediaId != null)
+                        throw new InvalidOperationException("A protected clue cannot be removed.");
+                    _db.GameHints.Remove(oldHint);
+                }
+                else
                 {
-                    Id = x.Id,
-                    GameStepId = x.GameStepId,
-                    TextHint = x.TextHint,
-                    PhotoMediaId = x.PhotoMediaId
-                }));
-
-            await _db.SaveChangesAsync(cancellationToken);
+                    if (oldHint.GameStepId != replacement.GameStepId ||
+                        oldHint.PhotoMediaId != null && oldHint.PhotoMediaId != replacement.PhotoMediaId)
+                        throw new InvalidOperationException("A protected clue cannot be reassigned or replaced.");
+                    oldHint.TextHint = replacement.TextHint;
+                    oldHint.PhotoMediaId = replacement.PhotoMediaId;
+                }
+            }
+            _db.GameSteps.RemoveRange(removed);
+            foreach (var step in game.DraftSteps.Where(x => existingSteps.All(old => old.Id != x.Id)))
+                _db.GameSteps.Add(new GameStepRow { Id = step.Id, GameId = step.GameId, StepNumber = step.StepNumber });
+            foreach (var hint in game.DraftHints.Where(x => existingHints.All(old => old.Id != x.Id)))
+                _db.GameHints.Add(new GameHintRow { Id = hint.Id, GameStepId = hint.GameStepId, TextHint = hint.TextHint, PhotoMediaId = hint.PhotoMediaId });
         }
 
         CopyGameProperties(game, row);
@@ -490,6 +494,9 @@ public sealed class SqlGameRepository
         row.CreatorUserId = game.CreatorUserId;
         row.Title = game.Title;
         row.Description = game.Description;
+        row.District = game.District;
+        row.Latitude = game.Latitude;
+        row.Longitude = game.Longitude;
         row.DurationMinutes = game.DurationMinutes;
         row.Status = game.Status;
         row.SubmittedAtUtc = game.SubmittedAtUtc;

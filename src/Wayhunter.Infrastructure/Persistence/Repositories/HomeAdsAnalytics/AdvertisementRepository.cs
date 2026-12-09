@@ -12,7 +12,8 @@ namespace Wayhunter.Infrastructure.Persistence.Repositories.HomeAdsAnalytics;
 public sealed class AdvertisementRepository
     : IAdvertisementRepository,
       IAdvertisementWriteRepository,
-      IAdvertisementImageUpdateRepository
+      IAdvertisementImageUpdateRepository,
+      IAdvertisementDraftImageRepository
 {
     private readonly WayhunterSharedDbContext _dbContext;
 
@@ -130,6 +131,12 @@ public sealed class AdvertisementRepository
     public async Task<AdvertisementDto> CreateAsync(
         AdvertisementCreateRequest request,
         CancellationToken cancellationToken = default)
+        => await CreateAsync(Guid.NewGuid(), request, cancellationToken);
+
+    public async Task<AdvertisementDto> CreateAsync(
+        Guid id,
+        AdvertisementCreateRequest request,
+        CancellationToken cancellationToken = default)
     {
         if (!AdvertisementCreateRequestValidator.IsValid(request))
         {
@@ -138,8 +145,11 @@ public sealed class AdvertisementRepository
                 nameof(request));
         }
 
+        if (id == Guid.Empty)
+            throw new ArgumentException("Advertisement ID is required.", nameof(id));
+
         var advertisement = new Advertisement(
-            Guid.NewGuid(),
+            id,
             request.Title,
             request.ImageUrl,
             request.DestinationUrl,

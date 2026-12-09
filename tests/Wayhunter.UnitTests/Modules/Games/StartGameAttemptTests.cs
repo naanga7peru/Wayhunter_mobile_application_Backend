@@ -42,10 +42,9 @@ public sealed class StartGameAttemptTests
 
         Assert.Equal(nowUtc, result.StartedAtUtc);
 
-        // Game duration: 60 minutes.
-        // Deadline must be server-calculated.
+        // Attempt window is one month, capped at Admin expiry.
         Assert.Equal(
-            nowUtc.AddMinutes(60),
+            game.ExpiresAtUtc!.Value,
             result.DeadlineUtc);
 
         Assert.Equal(1, result.CurrentStepNumber);
@@ -220,8 +219,7 @@ public sealed class StartGameAttemptTests
 
         Assert.Equal(nowUtc, result.StartedAtUtc);
 
-        // The Game duration is 60 minutes,
-        // but only 15 minutes are remaining.
+        // The attempt never continues beyond the published Game expiry.
         Assert.Equal(
             gameExpiry,
             result.DeadlineUtc);

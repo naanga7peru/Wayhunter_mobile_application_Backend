@@ -18,6 +18,7 @@ using Wayhunter.Api.Services.TripSafety;
 using Wayhunter.Application.Modules.HunterPlaces.Interfaces;
 using Wayhunter.Application.Modules.HunterPlaces.Services;
 using Wayhunter.Infrastructure.Persistence.Repositories.HunterPlaces;
+using Wayhunter.Infrastructure.Persistence.Repositories;
 using Wayhunter.Infrastructure.Integrations.HunterPlaces;
 using Wayhunter.Api.Services.HunterPlaces;
 using Wayhunter.Application.Modules.HunterPlaces.Commands;
@@ -119,10 +120,11 @@ if (enableSharedAuthentication)
         IHunterSubmissionStatusReader,
         SqlHunterSubmissionStatusReader>();
     builder.Services.AddScoped<HunterSubmissionStatusService>();
+    builder.Services.AddScoped<SqlModuleLeaderboardReader>();
     builder.Services.AddScoped<IHunterDraftStore, SqlHunterDraftStore>();
     builder.Services.AddScoped<HunterDraftService>();
     builder.Services.AddScoped<IHunterEvidenceStore, SqlHunterEvidenceStore>();
-    builder.Services.AddScoped<IHunterMediaReceiptVerifier, DisabledHunterMediaReceiptVerifier>();
+    builder.Services.AddConfiguredHunterMedia(builder.Configuration);
     builder.Services.AddScoped<HunterEvidenceService>();
     builder.Services.AddScoped<IHunterReviewStore, SqlHunterReviewStore>();
     builder.Services.AddScoped<IHunterReviewService, HunterReviewService>();
@@ -414,7 +416,7 @@ if (builder.Environment.IsDevelopment())
 
 
 builder.Services.AddTripMemoryServices(builder.Configuration);
-builder.Services.AddNotificationFoundation(builder.Configuration);
+builder.Services.AddNotificationFoundation(builder.Configuration, builder.Environment);
 builder.Services.AddAdminSafetyMonitoring();
 builder.Services.AddTripSafetyBatch2Services(builder.Configuration);
 

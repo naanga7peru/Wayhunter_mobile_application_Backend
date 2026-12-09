@@ -33,14 +33,16 @@ public sealed class SwaggerBearerOperationFilter : IOperationFilter
                 });
             }
 
-            if (controller.ActionName == nameof(GameDraftsController.Update))
+            if (controller.ActionName is nameof(GameDraftsController.Update) or nameof(GameDraftsController.Submit))
             {
                 operation.Parameters.Add(new OpenApiParameter
                 {
                     Name = "If-Match",
                     In = ParameterLocation.Header,
                     Required = false,
-                    Description = "Current draft revision. Required for SQL-backed drafts.",
+                    Description = controller.ActionName == nameof(GameDraftsController.Update)
+                        ? "Current draft revision. Required for SQL-backed drafts."
+                        : "Current draft revision. When provided, the submitted draft must match this revision.",
                     Schema = new OpenApiSchema
                     {
                         Type = JsonSchemaType.String

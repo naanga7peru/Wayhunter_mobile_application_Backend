@@ -42,6 +42,22 @@ public sealed class DemoSeedRunnerSafetyTests
     }
 
     [Fact]
+    public void FlutterE2eModeRequiresExactCatalogAndIndependentConfirmation()
+    {
+        const string catalog = DemoSeedOptions.FlutterE2eCatalog;
+        var valid = Environment($"{DemoSeedOptions.FlutterE2eConfirmationPrefix}{catalog}", catalog);
+        Assert.Throws<InvalidOperationException>(() => DemoSeedOptions.FromEnvironment(valid));
+        Assert.Equal(catalog, DemoSeedOptions.FromEnvironment(valid, allowFlutterE2e: true).Catalog);
+
+        var demoConfirmation = Environment($"{DemoSeedOptions.ConfirmationPrefix}{catalog}", catalog);
+        Assert.Throws<InvalidOperationException>(() =>
+            DemoSeedOptions.FromEnvironment(demoConfirmation, allowFlutterE2e: true));
+        Assert.Throws<InvalidOperationException>(() =>
+            DemoSeedOptions.FromEnvironment(Environment($"{DemoSeedOptions.FlutterE2eConfirmationPrefix}{Catalog}"),
+                allowFlutterE2e: true));
+    }
+
+    [Fact]
     public void DemoIdentityAndDataIdentifiersAreStableAndUnique()
     {
         Assert.Equal(10, DemoUsers.All.Count);

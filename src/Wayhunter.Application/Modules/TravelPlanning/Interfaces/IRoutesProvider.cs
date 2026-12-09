@@ -13,6 +13,18 @@ public interface IRoutesProvider
     Task<RouteProviderResult> CalculateRouteAsync(
         IReadOnlyList<RouteWaypoint> orderedStops,
         CancellationToken cancellationToken = default);
+
+    Task<RouteProviderResult> CalculateAvoidingAsync(
+        IReadOnlyList<RouteWaypoint> orderedStops,
+        IReadOnlyList<RouteWaypoint> excludedPoints,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(new RouteProviderResult(
+            false,
+            System.Array.Empty<RouteWaypoint>(),
+            null,
+            null,
+            null,
+            "Hazard exclusion is unavailable."));
 }
 
 // A point on the planned route.

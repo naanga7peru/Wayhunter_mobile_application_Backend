@@ -148,7 +148,6 @@ public sealed class SqlGameAttemptRepository
             // Even terminal attempts must not silently
             // receive a new timer or a new attempt.
             var existingAttempt = await _db.GameAttempts
-                .AsNoTracking()
                 .SingleOrDefaultAsync(
                     x => x.GameId == gameId &&
                          x.PlayerUserId == cleanPlayerId,
@@ -181,11 +180,6 @@ public sealed class SqlGameAttemptRepository
                         "Existing Game attempt deadline is missing.");
                 }
 
-                GameAttemptDeadlineRules.EnsureActive(
-                    existingAttempt.StartedAtUtc,
-                    existingAttempt.DeadlineUtc.Value,
-                    nowUtc);
-
                 if (existingProgress.Status !=
                         GameProgressStatus.InProgress &&
                     existingProgress.Status !=
@@ -193,6 +187,23 @@ public sealed class SqlGameAttemptRepository
                 {
                     throw new InvalidOperationException(
                         "Existing Game attempt is not active.");
+                }
+
+                var effectiveDeadlineUtc =
+                    GameAttemptDeadlineRules.CalculateDeadlineUtc(
+                        existingAttempt.StartedAtUtc,
+                        game.ExpiresAtUtc.Value);
+                GameAttemptDeadlineRules.EnsureActive(
+                    existingAttempt.StartedAtUtc,
+                    effectiveDeadlineUtc,
+                    nowUtc);
+
+                // Migrate an active legacy 60-minute deadline in place;
+                // preserve the same attempt and progress rows.
+                if (existingAttempt.DeadlineUtc.Value != effectiveDeadlineUtc)
+                {
+                    existingAttempt.DeadlineUtc = effectiveDeadlineUtc;
+                    await _db.SaveChangesAsync(cancellationToken);
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
@@ -205,7 +216,7 @@ public sealed class SqlGameAttemptRepository
                     GameId: existingAttempt.GameId,
                     PlayerUserId: existingAttempt.PlayerUserId,
                     StartedAtUtc: existingAttempt.StartedAtUtc,
-                    DeadlineUtc: existingAttempt.DeadlineUtc.Value,
+                    DeadlineUtc: effectiveDeadlineUtc,
                     CurrentStepNumber:
                         existingProgress.CurrentStepNumber,
                     ResumedExistingAttempt: true);
@@ -216,7 +227,6 @@ public sealed class SqlGameAttemptRepository
             var deadlineUtc =
                 GameAttemptDeadlineRules.CalculateDeadlineUtc(
                     nowUtc,
-                    game.DurationMinutes.Value,
                     game.ExpiresAtUtc.Value);
 
             var attemptId = Guid.NewGuid();

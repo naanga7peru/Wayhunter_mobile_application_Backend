@@ -39,14 +39,16 @@ public sealed class GameDraftApplicationAdapter
     }
 
     public async Task<GameAdminQueueItemDto> SubmitAsync(
-        ClaimsPrincipal principal, Guid gameId, CancellationToken cancellationToken = default)
+        ClaimsPrincipal principal, Guid gameId, CancellationToken cancellationToken = default,
+        string? expectedRevision = null)
     {
         var account = await _identity.ResolveActiveAccountAsync(principal, cancellationToken)
             ?? throw new GameDraftIdentityRejectedException("An authenticated active account is required.");
         if (_submission is null || _clock is null)
             throw new InvalidOperationException("Game submission is not configured.");
+        var revision = expectedRevision is null ? null : DecodeRevision(expectedRevision);
         return await _submission.SubmitAsync(gameId, account,
-            _clock.GetUtcNow().ToUniversalTime(), cancellationToken);
+            _clock.GetUtcNow().ToUniversalTime(), cancellationToken, revision);
     }
 
     public async Task<Game> CreateAsync(
@@ -62,6 +64,7 @@ public sealed class GameDraftApplicationAdapter
         {
             Title = request.Title?.Trim(),
             Description = request.Description?.Trim(),
+            District = request.District?.Trim(),
             request.DurationMinutes,
             Stages = request.Stages?.OrderBy(x => x.StepNumber).Select(x => new
             {
@@ -70,7 +73,9 @@ public sealed class GameDraftApplicationAdapter
                 PhotoMediaId = x.PhotoMediaId?.Trim()
             }).ToArray()
         };
-        var hash = SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(canonical));
+        var hash = SHA256.HashData(request.Latitude is null && request.Longitude is null
+            ? JsonSerializer.SerializeToUtf8Bytes(canonical)
+            : JsonSerializer.SerializeToUtf8Bytes(new { Draft = canonical, request.Latitude, request.Longitude }));
         return await _verifiedDrafts.CreateDraftIdempotentlyAsync(
             actor, request, idempotencyKey.Trim(), hash, cancellationToken);
     }
@@ -109,14 +114,7 @@ public sealed class GameDraftApplicationAdapter
         {
             if (string.IsNullOrWhiteSpace(expectedRevision))
                 throw new ArgumentException("Draft revision is required.");
-            try
-            {
-                revision = Convert.FromBase64String(expectedRevision);
-            }
-            catch (FormatException)
-            {
-                throw new ArgumentException("Draft revision is invalid.");
-            }
+            revision = DecodeRevision(expectedRevision);
 
             if (!current.PersistenceRevision.AsSpan().SequenceEqual(revision))
                 throw new GameDraftRevisionConflictException();
@@ -128,6 +126,18 @@ public sealed class GameDraftApplicationAdapter
             request,
             cancellationToken,
             revision);
+    }
+
+    private static byte[] DecodeRevision(string revision)
+    {
+        try
+        {
+            return Convert.FromBase64String(revision);
+        }
+        catch (FormatException)
+        {
+            throw new ArgumentException("Draft revision is invalid.");
+        }
     }
 
     public async Task DeleteAsync(

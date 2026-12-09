@@ -27,10 +27,104 @@ public sealed class SqlGameAdminReviewStore : IGameApprovalStore, IGameModeratio
                           join user in _db.Users.AsNoTracking() on game.CreatorUserId equals user.UserId
                           where game.Status == GameStatus.PendingApproval && game.SubmittedAtUtc != null
                           orderby game.SubmittedAtUtc, game.Id
-                          select new { game.Id, game.CreatorUserId, user.DisplayName, game.Title, SubmittedAtUtc = game.SubmittedAtUtc })
+                          select new
+                          {
+                              game.Id,
+                              game.CreatorUserId,
+                              user.DisplayName,
+                              game.Title,
+                              game.Description,
+                              game.District,
+                              game.Latitude,
+                              game.Longitude,
+                              SubmittedAtUtc = game.SubmittedAtUtc
+                          })
             .ToListAsync(ct);
-        return rows.Select(x => new GameAdminQueueItemDto(
-            x.Id, x.CreatorUserId, x.DisplayName, x.Title ?? string.Empty, x.SubmittedAtUtc!.Value)).ToArray();
+        if (rows.Count == 0)
+            return Array.Empty<GameAdminQueueItemDto>();
+
+        var gameIds = rows.Select(row => row.Id).ToArray();
+        var steps = await _db.GameSteps.AsNoTracking()
+            .Where(step => gameIds.Contains(step.GameId))
+            .OrderBy(step => step.GameId)
+            .ThenBy(step => step.StepNumber)
+            .Select(step => new { step.Id, step.GameId, step.StepNumber })
+            .ToListAsync(ct);
+        var stepIds = steps.Select(step => step.Id).ToArray();
+        var hints = stepIds.Length == 0
+            ? new Dictionary<Guid, (string? TextHint, string? PhotoMediaId)>()
+            : await _db.GameHints.AsNoTracking()
+                .Where(hint => stepIds.Contains(hint.GameStepId))
+                .Select(hint => new { hint.GameStepId, hint.TextHint, hint.PhotoMediaId })
+                .ToDictionaryAsync(hint => hint.GameStepId, hint => (hint.TextHint, hint.PhotoMediaId), ct);
+
+        return rows.Select(row => new GameAdminQueueItemDto(
+            row.Id,
+            row.CreatorUserId,
+            row.DisplayName,
+            row.Title ?? string.Empty,
+            row.SubmittedAtUtc!.Value,
+            row.Description,
+            row.District,
+            steps.Where(step => step.GameId == row.Id)
+                .Select(step => new GameAdminStageQueueItemDto(
+                    step.StepNumber,
+                    hints.GetValueOrDefault(step.Id).TextHint, hints.GetValueOrDefault(step.Id).PhotoMediaId))
+                .ToArray(),
+            Latitude: row.Latitude,
+            Longitude: row.Longitude)).ToArray();
+    }
+
+    public async Task<string?> GetCreatorPictureReferenceAsync(
+        Guid gameId,
+        int stepNumber,
+        Guid mediaId,
+        CancellationToken ct = default)
+    {
+        if (gameId == Guid.Empty ||
+            mediaId == Guid.Empty ||
+            stepNumber <= 0 ||
+            !_db.Database.IsSqlServer())
+            return null;
+
+        var picture = await (
+            from p in _db.GameCreatorPictures.AsNoTracking()
+            join g in _db.Games.AsNoTracking()
+                on p.GameId equals g.Id
+            join s in _db.GameSteps.AsNoTracking()
+                on p.GameId equals s.GameId
+            join h in _db.GameHints.AsNoTracking()
+                on s.Id equals h.GameStepId
+            where g.Id == gameId
+                && g.Status == GameStatus.PendingApproval
+                && g.SubmittedAtUtc != null
+                && p.MediaId == mediaId
+                && p.CreatorUserId == g.CreatorUserId
+                && p.StepNumber == stepNumber
+                && s.StepNumber == stepNumber
+                && h.PhotoMediaId == mediaId.ToString("D")
+                && p.VerificationStatus == 1
+                && p.VerifiedAtUtc != null
+                && p.RevokedAtUtc == null
+            select new
+            {
+                p.PrivateMediaReference,
+                p.ReservationId
+            })
+            .SingleOrDefaultAsync(ct);
+
+        if (picture is null)
+            return null;
+
+        var expectedReference =
+            $"cloudinary:authenticated:image:wayhunter/games/creator/{gameId:D}/{stepNumber}/{picture.ReservationId:D}";
+
+        return string.Equals(
+            picture.PrivateMediaReference,
+            expectedReference,
+            StringComparison.Ordinal)
+                ? picture.PrivateMediaReference
+                : null;
     }
 
     public async Task<CoinRewardGrantRequest> ApproveAndEnqueueCreatorRewardAsync(

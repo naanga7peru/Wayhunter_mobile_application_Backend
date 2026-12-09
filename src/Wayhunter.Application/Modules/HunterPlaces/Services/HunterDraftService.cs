@@ -24,6 +24,10 @@ public sealed class HunterDraftService
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
     }
 
+    public Task<HunterDraftRequestDto?> ReadAsync(
+        string authenticatedUserId, Guid submissionId, CancellationToken cancellationToken = default) =>
+        _store.FindOwnedDraftAsync(submissionId, RequireActor(authenticatedUserId).ToString("D"), cancellationToken);
+
     public async Task<HunterSubmissionResponseDto> CreateAsync(
         string authenticatedUserId, string usernameSnapshot,
         HunterDraftRequestDto request, string idempotencyKey, CancellationToken cancellationToken = default)

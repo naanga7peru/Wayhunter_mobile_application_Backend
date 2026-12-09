@@ -13,20 +13,14 @@ namespace Wayhunter.Domain.Modules.Games.Services;
 /// </summary>
 public static class GameAttemptDeadlineRules
 {
+    public static readonly TimeSpan AttemptWindow = TimeSpan.FromDays(30);
+
     public static DateTimeOffset CalculateDeadlineUtc(
         DateTimeOffset startedAtUtc,
-        int durationMinutes,
         DateTimeOffset gameExpiresAtUtc)
     {
         ValidateUtc(startedAtUtc, nameof(startedAtUtc));
         ValidateUtc(gameExpiresAtUtc, nameof(gameExpiresAtUtc));
-
-        if (durationMinutes <= 0)
-        {
-            throw new ArgumentOutOfRangeException(
-                nameof(durationMinutes),
-                "Game duration must be positive.");
-        }
 
         if (gameExpiresAtUtc <= startedAtUtc)
         {
@@ -34,20 +28,11 @@ public static class GameAttemptDeadlineRules
                 "Game has already expired.");
         }
 
-        TimeSpan requestedDuration =
-            TimeSpan.FromMinutes(durationMinutes);
-
-        TimeSpan remainingDuration =
-            gameExpiresAtUtc - startedAtUtc;
-
-        // An attempt must never continue
-        // beyond the published Game expiry.
-        TimeSpan allowedDuration =
-            requestedDuration <= remainingDuration
-                ? requestedDuration
-                : remainingDuration;
-
-        return startedAtUtc.Add(allowedDuration);
+        var attemptWindowEnd = startedAtUtc.Add(AttemptWindow);
+        // An attempt must never continue beyond the published Game expiry.
+        return attemptWindowEnd <= gameExpiresAtUtc
+            ? attemptWindowEnd
+            : gameExpiresAtUtc;
     }
 
     public static void EnsureActive(

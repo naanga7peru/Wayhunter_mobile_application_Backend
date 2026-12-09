@@ -6,6 +6,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Wayhunter.Api.BackgroundServices;
 using Wayhunter.Api.Services.Games;
+using Wayhunter.Api.Services.HunterPlaces;
 using Wayhunter.Application.Modules.Games.Interfaces;
 using Wayhunter.Application.Modules.Games.Services;
 using Wayhunter.Infrastructure.Integrations.Games;
@@ -30,7 +31,10 @@ public static class GamesServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.TryAddSingleton<InMemoryGameSubmissionStore>();
+        // Keep the prototype store isolated from scoped live SQL/Cloudinary
+        // services. Its no-argument constructor fails closed for proof capture.
+        services.TryAddSingleton<InMemoryGameSubmissionStore>(_ =>
+            new InMemoryGameSubmissionStore());
 
         services.TryAddSingleton<IGameRepository>(sp =>
             sp.GetRequiredService<InMemoryGameSubmissionStore>());
@@ -57,8 +61,7 @@ public static class GamesServiceCollectionExtensions
             sp.GetRequiredService<InMemoryGameSubmissionStore>());
         services.TryAddSingleton<IMyGamesQueryStore>(sp =>
             sp.GetRequiredService<InMemoryGameSubmissionStore>());
-        services.TryAddSingleton<ICurrentGameStageQueryStore>(sp =>
-            sp.GetRequiredService<InMemoryGameSubmissionStore>());
+        services.TryAddSingleton<ICurrentGameStageQueryStore, UnavailableGameAttemptStore>();
         services.TryAddSingleton<IExpiredGameArchiveStore>(sp =>
             sp.GetRequiredService<InMemoryGameSubmissionStore>());
 
@@ -149,6 +152,18 @@ public static class GamesServiceCollectionExtensions
         {
             services.AddGamesSqlPersistence(configuration);
 
+            if (environment?.IsDevelopment() == true && configuration.GetValue<bool>("Games:EnableCreatorPictureUploads"))
+            {
+                services.AddScoped<SqlGameCreatorPictureStore>();
+
+                services.RemoveAll<IGameClueMediaAccessVerifier>();
+
+                services.AddScoped<
+                    IGameClueMediaAccessVerifier,
+                    SqlGameCreatorPictureVerifier>();
+                services.AddHttpClient<CloudinaryGameCreatorPictureProvider>(client => client.Timeout = TimeSpan.FromMinutes(3));
+            }
+
             // Attempt writes are a separately opted-in local development
             // capability. Production and other environments remain fail-closed.
             if (environment?.IsDevelopment() == true &&
@@ -158,6 +173,22 @@ public static class GamesServiceCollectionExtensions
                 services.RemoveAll<IStartGameAttemptStore>();
                 services.AddScoped<IStartGameAttemptStore>(sp =>
                     sp.GetRequiredService<SqlGameAttemptRepository>());
+                services.TryAddScoped<SqlGamesReadRepository>();
+                services.RemoveAll<ICurrentGameStageQueryStore>();
+                services.AddScoped<ICurrentGameStageQueryStore>(sp =>
+                    sp.GetRequiredService<SqlGamesReadRepository>());
+                services.AddHttpContextAccessor();
+                services.AddHttpClient<CloudinaryGameProofCaptureVerifier>(client =>
+                    client.Timeout = TimeSpan.FromMinutes(3));
+                services.RemoveAll<ISubmitGameStageProofStore>();
+                services.AddScoped<ISubmitGameStageProofStore, SqlGameProofSubmissionRepository>();
+                services.AddScoped<IGameProofCaptureVerifier>(sp =>
+                    sp.GetRequiredService<CloudinaryGameProofCaptureVerifier>());
+                services.AddScoped<IGamePendingStageProofQueryStore, SqlGamePendingStageProofQueryStore>();
+                services.AddScoped<IGameStageProofDecisionAuthorizer, CurrentAdminGameProofDecisionAuthorizer>();
+                services.AddScoped<IGameStageProofDecisionStore, SqlGameProofReviewRepository>();
+                services.AddScoped<IGamePendingCompletionQueryStore, SqlGamePendingCompletionQueryStore>();
+                services.AddScoped<IGameCompletionDecisionStore, SqlGameCompletionDecisionStore>();
             }
 
             if (configuration.GetValue<bool>(

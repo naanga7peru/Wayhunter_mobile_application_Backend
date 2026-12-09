@@ -202,8 +202,22 @@ public sealed class AdminBrowserCatalogReadSqlTests
         var grant = fixture.Grant("hunter.verification.read", "hunterSubmission", hunter.Id);
         fixture.Db.AddRange(grant, fixture.Grant("coins.reports.read", "module", Guid.Empty),
             fixture.Grant("advertisements.read", "advertisement", Guid.NewGuid()),
-            fixture.Grant("redemptions.queue.read", "voucherRequest", Guid.NewGuid()));
+            fixture.Grant("redemptions.queue.read", "module", Guid.Empty),
+            fixture.Grant("redemptions.request.write", "module", Guid.Empty));
         await fixture.Db.SaveChangesAsync();
+
+        using var browserSession = await fixture.Client.GetAsync("/api/admin/auth/session");
+        Assert.Equal(HttpStatusCode.OK, browserSession.StatusCode);
+        using var sessionJson = JsonDocument.Parse(await browserSession.Content.ReadAsStringAsync());
+        var sessionPermissions = sessionJson.RootElement.GetProperty("permissions").EnumerateArray()
+            .Select(x => x.GetString()).ToArray();
+        Assert.Contains("redemptions.queue.read", sessionPermissions);
+        Assert.Contains("redemptions.request.write", sessionPermissions);
+
+        using var missingCsrf = await fixture.Client.PostAsJsonAsync(
+            $"/api/admin/coins-wallet/vouchers/requests/{Guid.NewGuid():D}/approve",
+            new { decisionId = Guid.NewGuid(), reason = "fixture" });
+        Assert.Equal(HttpStatusCode.Forbidden, missingCsrf.StatusCode);
 
         foreach (var route in routes)
         {
@@ -473,6 +487,7 @@ public sealed class AdminBrowserCatalogReadSqlTests
                     ["Authentication:Jwt:SigningSecret"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
                     ["AdminBrowserAuth:Enabled"] = "true",
                     ["AdminBrowserAuth:EnableCatalogReads"] = "true",
+                    ["AdminBrowserAuth:EnableVoucherWrites"] = "true",
                     ["AdminBrowserAuth:EnableAuditedTripReads"] = auditedTrips.ToString(),
                     ["AdminBrowserAuth:AllowedOrigins:0"] = Origin,
                     ["TripSafety:EnableSqlPersistence"] = "true",

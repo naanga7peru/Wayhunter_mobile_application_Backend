@@ -1,6 +1,7 @@
 
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Wayhunter.Api.Services.HomeAdsAnalytics;
 
 using Wayhunter.Api.Authorization;
 using Wayhunter.Api.Contracts.HomeAdsAnalytics;
@@ -18,12 +19,16 @@ public sealed class AdvertisementsController : ControllerBase
 {
     private readonly IAdvertisementRepository _reader;
     private readonly IAdvertisementWriteRepository _writer;
+    private readonly IAdvertisementDraftImageRepository _draftImageWriter;
     private readonly IConfiguration _configuration;
+    private readonly IAdvertisementImageStorage _imageStorage;
 
     public AdvertisementsController(
         IAdvertisementRepository reader,
         IAdvertisementWriteRepository writer,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        IAdvertisementImageStorage imageStorage,
+        IAdvertisementDraftImageRepository draftImageWriter)
     {
         _reader = reader ??
             throw new ArgumentNullException(nameof(reader));
@@ -33,6 +38,9 @@ public sealed class AdvertisementsController : ControllerBase
 
         _configuration = configuration ??
             throw new ArgumentNullException(nameof(configuration));
+        _imageStorage = imageStorage ??
+            throw new ArgumentNullException(nameof(imageStorage));
+        _draftImageWriter = draftImageWriter ?? throw new ArgumentNullException(nameof(draftImageWriter));
     }
 
     // ==========================================
@@ -130,6 +138,102 @@ public sealed class AdvertisementsController : ControllerBase
             created);
     }
 
+    [HttpPost("drafts")]
+    [AdminBrowserWrite("advertisements.draft.create")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(AdvertisementImageValidator.MaxBytes + 65536)]
+    public async Task<IActionResult> CreateDraftWithImage(CancellationToken cancellationToken)
+    {
+        if (!IsAdministrator()) return Forbid();
+        if (!_configuration.GetValue<bool>("Advertisements:ImageUpload:Enabled") ||
+            !_configuration.GetValue<bool>("Advertisements:ImageUpload:LifecycleEnabled") ||
+            _imageStorage is UnavailableAdvertisementImageStorage)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, "Advertisement image storage is not available.");
+
+        if (!Request.HasFormContentType) return BadRequest("Multipart image request is required.");
+        var form = await Request.ReadFormAsync(cancellationToken);
+        AdvertisementValidatedImage image;
+        try
+        {
+            var allowedFields = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "title",
+                "imageUrl",
+                "destinationUrl",
+                "startAtUtc",
+                "endAtUtc",
+                "placement"
+            };
+
+            if (form.Keys.Any(key =>
+                    !allowedFields.Contains(key) ||
+                    form[key].Count != 1) ||
+                form.Files.Count != 1)
+            {
+                return BadRequest("Invalid advertisement draft fields.");
+            }
+
+            var selectedFile = form.Files[0];
+
+            if (!string.Equals(selectedFile.Name, "image",
+                    StringComparison.Ordinal) ||
+                selectedFile.Length <= 0 ||
+                selectedFile.Length > AdvertisementImageValidator.MaxBytes)
+            {
+                return BadRequest("Invalid advertisement image.");
+            }
+
+            await using var selectedStream = selectedFile.OpenReadStream();
+
+            var normalizedFile = new FormFile(
+                selectedStream,
+                0,
+                selectedFile.Length,
+                "file",
+                "advertisement-image")
+            {
+                Headers = new HeaderDictionary(),
+                ContentType = selectedFile.ContentType
+            };
+
+            var imageFiles = new FormFileCollection
+            {
+                normalizedFile
+            };
+
+            var imageOnlyForm = new FormCollection(
+                new Dictionary<string, Microsoft.Extensions.Primitives.StringValues>(),
+                imageFiles);
+
+            image = await AdvertisementMultipartImageValidator.ValidateAsync(
+                imageOnlyForm, cancellationToken);
+        }
+        catch (Exception ex) when (ex is InvalidDataException || ex is ArgumentException || ex is BadHttpRequestException)
+        { return BadRequest("Invalid advertisement image."); }
+
+        if (!DateTimeOffset.TryParse(form["startAtUtc"], out var start) ||
+            !DateTimeOffset.TryParse(form["endAtUtc"], out var end) ||
+            !Enum.TryParse<Wayhunter.Domain.Modules.HomeAdsAnalytics.Enums.AdvertisementPlacement>(form["placement"], true, out var placement))
+            return BadRequest("Invalid advertisement dates or placement.");
+
+        var id = Guid.NewGuid();
+        var stored = await _imageStorage.UploadAsync(id, image, cancellationToken);
+        try
+        {
+            var created = await _draftImageWriter.CreateAsync(id, new AdvertisementCreateRequest {
+                Title = form["title"].ToString(), ImageUrl = stored.HttpsUrl,
+                DestinationUrl = string.IsNullOrWhiteSpace(form["destinationUrl"]) ? null : form["destinationUrl"].ToString(),
+                StartAtUtc = start.ToUniversalTime(), EndAtUtc = end.ToUniversalTime(), Placement = placement
+            }, cancellationToken);
+            return CreatedAtAction(nameof(GetById), new { advertisementId = created.Id }, created);
+        }
+        catch
+        {
+            await _imageStorage.TryDeleteOwnedAssetAsync(stored.AssetId, CancellationToken.None);
+            throw;
+        }
+    }
+
     // ==========================================
     // PUT - Update advertisement
     // ==========================================
@@ -173,6 +277,7 @@ public sealed class AdvertisementsController : ControllerBase
     // ==========================================
 
     [HttpPatch("{advertisementId:guid}/status")]
+    [AdminBrowserWrite("advertisements.status.write")]
     public async Task<IActionResult> ChangeStatus(
         Guid advertisementId,
         [FromBody] AdvertisementStatusUpdateRequest request,

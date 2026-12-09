@@ -42,7 +42,8 @@ public sealed class GameSubmissionServiceTests
         public Task<GameAdminQueueItemDto>
             SubmitDraftAndEnqueueAsync(
                 ApprovalIdentitySnapshotDto identity,
-                CancellationToken cancellationToken = default)
+                CancellationToken cancellationToken = default,
+                byte[]? expectedRevision = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
 

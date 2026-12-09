@@ -1,6 +1,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Wayhunter.Application.Modules.Games.Dtos;
@@ -143,13 +144,21 @@ public sealed class GameService
             actorUserId,
             validatedDraft.Title!,
             validatedDraft.Description,
+            validatedDraft.District,
             validatedDraft.DurationMinutes!.Value);
+        existingGame.SetDraftLocation(actorUserId, validatedDraft.Latitude, validatedDraft.Longitude);
 
         // Update stages and clues.
-        existingGame.ReplaceDraftStages(
-            actorUserId,
-            validatedDraft.DraftSteps,
-            validatedDraft.DraftHints);
+        var preservedSteps = validatedDraft.DraftSteps.Select(step =>
+            existingGame.DraftSteps.SingleOrDefault(old => old.StepNumber == step.StepNumber) ?? step).ToArray();
+        var preservedHints = validatedDraft.DraftSteps.Select((step, index) =>
+        {
+            var newHint = validatedDraft.DraftHints.Single(h => h.GameStepId == step.Id);
+            var savedStep = preservedSteps[index];
+            var oldHint = existingGame.DraftHints.SingleOrDefault(h => h.GameStepId == savedStep.Id);
+            return new GameHint(oldHint?.Id ?? newHint.Id, savedStep.Id, newHint.TextHint, newHint.PhotoMediaId);
+        }).ToArray();
+        existingGame.ReplaceDraftStages(actorUserId, preservedSteps, preservedHints);
 
         await _gameRepository.UpdateAsync(
             existingGame,
@@ -174,7 +183,9 @@ public sealed class GameService
             creatorUserId,
             request.Title,
             request.Description,
+            request.District,
             request.DurationMinutes);
+        game.SetDraftLocation(creatorUserId, request.Latitude, request.Longitude);
 
         var steps = new List<GameStep>();
         var hints = new List<GameHint>();

@@ -13,6 +13,21 @@ public interface IPasswordResetEmailSender
         CancellationToken cancellationToken = default);
 }
 
+public sealed class GmailSmtpPasswordResetEmailSender(GmailSmtpSender sender) : IPasswordResetEmailSender
+{
+    public Task<bool> SendAsync(string email, string displayName, string resetToken,
+        int expiryMinutes, CancellationToken cancellationToken = default)
+    {
+        var safeName = WebUtility.HtmlEncode(displayName);
+        var safeToken = WebUtility.HtmlEncode(resetToken);
+        var content = new OtpEmailContent(
+            "Wayhunter password reset",
+            $"Hello {displayName},\n\nYour password reset credential is: {resetToken}\n\nIt expires in {expiryMinutes} minutes.",
+            $"<html><body><p>Hello {safeName},</p><p>Your password reset credential is:</p><p><code>{safeToken}</code></p><p>It expires in {expiryMinutes} minutes.</p></body></html>");
+        return sender.SendAsync(email, content, cancellationToken);
+    }
+}
+
 public sealed class ResendPasswordResetEmailSender : IPasswordResetEmailSender
 {
     private readonly HttpClient _httpClient;

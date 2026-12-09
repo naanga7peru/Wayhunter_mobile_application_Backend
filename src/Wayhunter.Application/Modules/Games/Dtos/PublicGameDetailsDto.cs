@@ -5,6 +5,7 @@ public sealed record PublicGameDetailsDto(
     Guid GameId,
     string Title,
     string? Description,
+    string? District,
     int DurationMinutes,
     DateTimeOffset PublishedAtUtc,
     DateTimeOffset ExpiresAtUtc,

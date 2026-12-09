@@ -7,6 +7,78 @@ namespace Wayhunter.Infrastructure.Persistence.Repositories.TripSafety;
 
 public sealed partial class EfTripMemoryStore
 {
+    public async Task<VerifiedMemoryAsset?> ReadAttachedAssetAsync(
+        Guid tripId,
+        Guid memoryId,
+        string ownerId,
+        CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+
+        var result = await (
+            from memory in db.TripMemories.AsNoTracking()
+            join media in db.TripMemoryMedia.AsNoTracking()
+                on memory.MemoryId equals media.MemoryId
+            join trip in db.Trips.AsNoTracking()
+                on memory.TripPlanId equals trip.Id
+            where memory.MemoryId == memoryId
+                && memory.TripPlanId == tripId
+                && memory.OwnerUserId == ownerId
+                && trip.OwnerUserId == ownerId
+                && memory.DeletedAtUtc == null
+                && media.State == TripMemoryMediaState.Attached
+                && media.CleanupClaimId == null
+                && media.ObjectKey != null
+                && media.ObjectVersion != null
+            select new
+            {
+                Memory = memory,
+                Media = media,
+                TripOwner = trip.OwnerUserId
+            }
+        ).SingleOrDefaultAsync(ct);
+
+        if (result is null ||
+            !string.Equals(
+                result.Memory.OwnerUserId,
+                ownerId,
+                StringComparison.Ordinal) ||
+            !string.Equals(
+                result.TripOwner,
+                ownerId,
+                StringComparison.Ordinal))
+            return null;
+
+        var row = result.Media;
+
+        var maximum = row.ContentType switch
+        {
+            "image/jpeg" or "image/png" => 5L * 1024 * 1024,
+            "video/mp4" => 16L * 1024 * 1024,
+            _ => 0L
+        };
+
+        if (row.OperationId == Guid.Empty ||
+            row.ContentLength <= 0 ||
+            row.ContentLength > maximum ||
+            string.IsNullOrWhiteSpace(row.ObjectKey) ||
+            string.IsNullOrWhiteSpace(row.ObjectVersion) ||
+            row.ObjectKey.Length > 450 ||
+            row.ObjectVersion.Length > 256)
+            return null;
+
+        return new VerifiedMemoryAsset(
+            row.OperationId,
+            memoryId,
+            ownerId,
+            row.ObjectKey,
+            row.ObjectVersion,
+            row.ContentType,
+            row.ContentLength,
+            true,
+            true);
+    }
+
     public Task<TripMemoryMedia> ReserveMediaAsync(TripMemory memory, TripMemoryMedia candidate, CancellationToken ct) =>
         WriteAsync(async (db, token) =>
         {

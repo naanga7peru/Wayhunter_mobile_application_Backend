@@ -19,6 +19,28 @@ public sealed class HunterDraftsController : ControllerBase
     public HunterDraftsController(HunterDraftService drafts, ITrustedIdentityAccountReader accounts)
     { _drafts = drafts; _accounts = accounts; }
 
+    [HttpGet("{submissionId:guid}/draft")]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    [ProducesResponseType<HunterDraftRequestDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> GetDraft(Guid submissionId, CancellationToken cancellationToken)
+    {
+        if (!TrustedIdentityAccessContract.TryResolveUserId(User, out var userId)) return Unauthorized();
+        try
+        {
+            var account = await _accounts.FindByUserIdAsync(userId, cancellationToken);
+            if (!TrustedIdentityAccessContract.IsActiveAccountOwner(userId, account)) return Unauthorized();
+            var draft = await _drafts.ReadAsync(userId, submissionId, cancellationToken);
+            return draft is null
+                ? NotFound(ApiErrorResponse.Create("hunter_draft_not_found", "The draft was not found.", HttpContext.TraceIdentifier))
+                : Ok(draft);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception) { return StatusCode(503, ApiErrorResponse.Create("hunter_draft_unavailable", "Draft could not be loaded.", HttpContext.TraceIdentifier)); }
+    }
+
     [HttpPost]
     [ProducesResponseType(typeof(HunterSubmissionResponseDto), StatusCodes.Status201Created)]
     public async Task<IActionResult> Create([FromBody] HunterDraftRequestDto request, CancellationToken cancellationToken)

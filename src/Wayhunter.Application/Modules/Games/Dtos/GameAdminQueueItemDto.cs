@@ -13,8 +13,27 @@ public sealed record GameAdminQueueItemDto(
     string CreatorUserId,
     string CreatorNameSnapshot,
     string GameTitle,
-    DateTimeOffset SubmittedAtUtc)
+    DateTimeOffset SubmittedAtUtc,
+    string? Description = null,
+    string? District = null,
+    IReadOnlyList<GameAdminStageQueueItemDto>? Stages = null,
+    double? Latitude = null,
+    double? Longitude = null)
 {
+    public static IReadOnlyList<GameAdminStageQueueItemDto> StageDetails(Game game)
+    {
+        ArgumentNullException.ThrowIfNull(game);
+        var hints = game.DraftHints.ToDictionary(hint => hint.GameStepId);
+        return game.DraftSteps
+            .OrderBy(step => step.StepNumber)
+            .Select(step =>
+            {
+                hints.TryGetValue(step.Id, out var hint);
+                return new GameAdminStageQueueItemDto(step.StepNumber, hint?.TextHint, hint?.PhotoMediaId);
+            })
+            .ToArray();
+    }
+
     public static GameAdminQueueItemDto FromSubmittedGame(
         Game game,
         UserAccount creator)
@@ -65,6 +84,11 @@ public sealed record GameAdminQueueItemDto(
             identity.UserId,
             identity.DisplayNameSnapshot,
             game.Title,
-            identity.ServerTimestampUtc);
+            identity.ServerTimestampUtc,
+            game.Description,
+            game.District,
+            StageDetails(game));
     }
 }
+
+public sealed record GameAdminStageQueueItemDto(int StepNumber, string? TextHint, string? PhotoMediaId = null);

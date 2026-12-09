@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Wayhunter.Application.Modules.TravelPlanning.Exceptions;
 using Wayhunter.Application.Modules.TravelPlanning.Interfaces;
 using Wayhunter.Domain.Modules.TravelPlanning.Entities;
@@ -17,12 +18,15 @@ public sealed class EfTripPlanRepository : ITripPlanRepository
     private const int SqlServerRowVersionLength = 8;
 
     private readonly WayhunterSharedDbContext _dbContext;
+    private readonly IConfiguration? _configuration;
 
     public EfTripPlanRepository(
-        WayhunterSharedDbContext dbContext)
+        WayhunterSharedDbContext dbContext,
+        IConfiguration? configuration = null)
     {
         _dbContext = dbContext
             ?? throw new ArgumentNullException(nameof(dbContext));
+        _configuration = configuration;
     }
 
     // ==========================================
@@ -81,6 +85,11 @@ public sealed class EfTripPlanRepository : ITripPlanRepository
         await _dbContext.Trips.AddAsync(
             tripPlan,
             cancellationToken);
+
+        if (_configuration is not null)
+            await AdminTripDirectoryGrantService.ProvisionAsync(
+                _dbContext, _configuration, tripPlan.Id,
+                cancellationToken);
 
         await _dbContext.SaveChangesAsync(
             cancellationToken);

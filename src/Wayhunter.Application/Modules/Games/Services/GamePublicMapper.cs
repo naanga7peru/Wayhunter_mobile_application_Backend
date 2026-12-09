@@ -44,6 +44,7 @@ public static class GamePublicMapper
             game.Id,
             game.Title,
             game.Description,
+            game.District,
             game.DurationMinutes.Value,
             game.ApprovedAtUtc.Value,
             game.ExpiresAtUtc.Value

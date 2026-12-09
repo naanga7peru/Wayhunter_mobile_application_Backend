@@ -11,8 +11,11 @@ public sealed record DemoSeedOptions(
     string VoucherProtectionKey)
 {
     public const string ConfirmationPrefix = "SEED_DEMO_DATABASE:";
+    public const string FlutterE2eCatalog = "Wayhunter_E2E_FlutterBackend";
+    public const string FlutterE2eConfirmationPrefix = "SEED_FLUTTER_E2E_DATABASE:";
 
-    public static DemoSeedOptions FromEnvironment(IReadOnlyDictionary<string, string?> env)
+    public static DemoSeedOptions FromEnvironment(
+        IReadOnlyDictionary<string, string?> env, bool allowFlutterE2e = false)
     {
         string connection = Required(env, "WAYHUNTER_DEMO_SEED_CONNECTION");
         string catalog = Required(env, "WAYHUNTER_DEMO_SEED_DATABASE");
@@ -24,12 +27,17 @@ public sealed record DemoSeedOptions(
 
         if (password.Length < 8)
             throw new InvalidOperationException("Demo account password must be at least 8 characters.");
-        if (confirmation != ConfirmationPrefix + catalog)
-            throw new InvalidOperationException("Seed confirmation must exactly name the target database.");
-        if (catalog.Contains("official", StringComparison.OrdinalIgnoreCase) ||
-            catalog.Contains("prod", StringComparison.OrdinalIgnoreCase) ||
-            !catalog.StartsWith("Wayhunter_Demo_", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("Seed runner permits only Wayhunter_Demo_* catalogs; Official/production are refused.");
+        var isFlutterE2e = string.Equals(catalog, FlutterE2eCatalog, StringComparison.Ordinal);
+        if (allowFlutterE2e != isFlutterE2e)
+            throw new InvalidOperationException("The Flutter E2E seed command requires exactly Wayhunter_E2E_FlutterBackend, and that catalog requires the Flutter E2E command.");
+        var expectedConfirmation = (isFlutterE2e ? FlutterE2eConfirmationPrefix : ConfirmationPrefix) + catalog;
+        if (confirmation != expectedConfirmation)
+            throw new InvalidOperationException("Seed confirmation must exactly name the target database and seed mode.");
+        if (!isFlutterE2e &&
+            (catalog.Contains("official", StringComparison.OrdinalIgnoreCase) ||
+             catalog.Contains("prod", StringComparison.OrdinalIgnoreCase) ||
+             !catalog.StartsWith("Wayhunter_Demo_", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Seed runner permits only Wayhunter_Demo_* catalogs in demo mode; Official/production are refused.");
 
         var builder = new SqlConnectionStringBuilder(connection);
         if (!string.Equals(builder.InitialCatalog, catalog, StringComparison.OrdinalIgnoreCase))

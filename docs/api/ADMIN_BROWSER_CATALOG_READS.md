@@ -121,3 +121,34 @@ approved projection needs a defined authoritative business source, canonical
 district codes and a missing-data policy. District reporting also requires
 fixed non-overlapping windows, suppression below five, complementary
 suppression, and rejection of every filter or total that enables reconstruction.
+
+## Coins Wallet voucher approvals
+
+The Admin voucher queue is `GET /api/admin/coins-wallet/vouchers/requests`.
+It returns all pending requests only when the signed-in active Admin has the
+explicit zero-GUID module grant `redemptions.queue.read`. Granting one
+`voucherRequest` resource exposes only that request. Approval, rejection and
+issuance use the existing bearer-protected POST routes under
+`/api/admin/coins-wallet/vouchers/requests/{requestId}`. The opt-in browser
+bridge accepts only `approve`, `reject` and `issue` POST actions, and requires
+the separate `redemptions.request.write` zero-GUID module grant, active Admin
+role, HTTPS, same-origin checks, the secure browser session cookie and CSRF
+token. `AdminBrowserAuth:EnableVoucherWrites` must also be enabled. Existing
+SQL voucher services retain the reservation, one-time debit, release and
+issuance behavior; this bridge does not change those rules.
+
+Before enabling browser auth, apply the existing shared-database migrations
+and run `scripts/grant_admin_voucher_browser_access.sql` after replacing its
+Admin user ID with the verified SQL `Users.UserId`. The script verifies that
+the account has an active Admin role assignment and inserts only the two
+voucher module grants. It is idempotent; revoke by setting `RevokedAtUtc` on
+those exact grant rows. Do not use a display email as the grant key.
+
+Configure `Identity:EnableSharedAuthentication=true`,
+`Identity:AdministratorRole=Admin`, `AdminBrowserAuth:Enabled=true`,
+`AdminBrowserAuth:EnableCatalogReads=true`,
+`AdminBrowserAuth:EnableVoucherWrites=true`, and an exact HTTPS frontend origin
+in `AdminBrowserAuth:AllowedOrigins`. The Angular app and its API proxy must be
+served over HTTPS; the secure `__Host-` cookies are intentionally rejected on
+HTTP. Keep the existing bearer-token flow for non-browser clients. Verify the
+database target and Admin role before granting access.

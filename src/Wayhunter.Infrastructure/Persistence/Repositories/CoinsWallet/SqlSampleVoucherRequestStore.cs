@@ -243,6 +243,36 @@ public sealed class SqlSampleVoucherRequestStore
         return row is null ? null : Map(row);
     }
 
+    public async Task<SampleVoucherRequestPage> ListOwnedRequestsAsync(
+        string ownerUserId,
+        int page,
+        int pageSize,
+        bool issuedOnly,
+        CancellationToken cancellationToken = default)
+    {
+        var owner = RequireOwner(ownerUserId);
+        var query = _db.SampleVoucherRedemptionRequests
+            .AsNoTracking()
+            .Where(request => request.OwnerUserId == owner);
+        if (issuedOnly)
+            query = query.Where(request => _db.SampleVoucherIssuances.Any(issuance =>
+                issuance.RequestId == request.Id && issuance.IssuedAtUtc != null));
+
+        var total = await query.CountAsync(cancellationToken);
+        var offset = (long)(page - 1) * pageSize;
+        var items = offset >= total
+            ? Array.Empty<SampleVoucherRequestSummary>()
+            : await query
+                .OrderByDescending(request => request.RequestedAtUtc)
+                .ThenBy(request => request.Id)
+                .Skip((int)offset)
+                .Take(pageSize)
+                .Select(request => new SampleVoucherRequestSummary(
+                    request.Id, request.CostCoins, request.Status, request.RequestedAtUtc))
+                .ToArrayAsync(cancellationToken);
+        return new SampleVoucherRequestPage(owner, page, pageSize, total, items);
+    }
+
     public async Task<SampleVoucherRequestResponse> CancelAsync(
         string ownerUserId,
         Guid requestId,

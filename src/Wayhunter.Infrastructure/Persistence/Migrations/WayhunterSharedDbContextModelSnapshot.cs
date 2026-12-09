@@ -528,6 +528,34 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                     b.ToTable("Users", (string)null);
                 });
 
+            modelBuilder.Entity("Wayhunter.Domain.Modules.IdentitySocial.Entities.UserFollowRelationship", b =>
+                {
+                    b.Property<string>("FollowerUserId")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("FollowedUserId")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateTimeOffset?>("AcceptedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("RequestedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("FollowerUserId", "FollowedUserId");
+
+                    b.HasIndex("FollowedUserId", "FollowerUserId");
+
+                    b.ToTable("UserFollowRelationships", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserFollowRelationships_DecisionOrder", "[AcceptedAtUtc] IS NULL OR [AcceptedAtUtc] >= [RequestedAtUtc]");
+
+                            t.HasCheckConstraint("CK_UserFollowRelationships_NoSelfFollow", "[FollowerUserId] <> [FollowedUserId]");
+                        });
+                });
+
             modelBuilder.Entity("Wayhunter.Domain.Modules.IdentitySocial.Entities.UserProfile", b =>
                 {
                     b.Property<string>("UserId")
@@ -1838,6 +1866,73 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                     b.ToTable("GameCreationApprovals", (string)null);
                 });
 
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.Games.GameCreatorPictureRow", b =>
+                {
+                    b.Property<Guid>("MediaId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("CreatorUserId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateTimeOffset>("ExpiresAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("GameId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("PrivateMediaReference")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
+                    b.Property<string>("ProviderAssetIdHash")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<Guid>("ReservationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("RevokedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("StepNumber")
+                        .HasColumnType("int");
+
+                    b.Property<int>("VerificationStatus")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset?>("VerifiedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("MediaId");
+
+                    b.HasIndex("CreatorUserId");
+
+                    b.HasIndex("ProviderAssetIdHash")
+                        .IsUnique()
+                        .HasDatabaseName("UX_GameCreatorPictures_ProviderAsset")
+                        .HasFilter("[ProviderAssetIdHash] IS NOT NULL");
+
+                    b.HasIndex("ReservationId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_GameCreatorPictures_Reservation");
+
+                    b.HasIndex("GameId", "StepNumber")
+                        .HasDatabaseName("IX_GameCreatorPictures_Stage");
+
+                    b.ToTable("GameCreatorPictures", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_GameCreatorPictures_Expiry", "[ExpiresAtUtc] > [CreatedAtUtc] AND ([VerifiedAtUtc] IS NULL OR ([VerifiedAtUtc] >= [CreatedAtUtc] AND [VerifiedAtUtc] < [ExpiresAtUtc]))");
+
+                            t.HasCheckConstraint("CK_GameCreatorPictures_State", "([VerificationStatus] = 0 AND [ProviderAssetIdHash] IS NULL AND [PrivateMediaReference] IS NULL AND [VerifiedAtUtc] IS NULL) OR ([VerificationStatus] = 1 AND [ProviderAssetIdHash] IS NOT NULL AND [PrivateMediaReference] IS NOT NULL AND [VerifiedAtUtc] IS NOT NULL)");
+                        });
+                });
+
             modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.Games.GameDraftCreateOperationRow", b =>
                 {
                     b.Property<string>("CreatorUserId")
@@ -2199,6 +2294,10 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
 
+                    b.Property<string>("District")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.Property<int?>("DurationMinutes")
                         .HasColumnType("int");
 
@@ -2214,6 +2313,12 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset?>("LastModeratedAtUtc")
                         .HasColumnType("datetimeoffset");
+
+                    b.Property<double?>("Latitude")
+                        .HasColumnType("float");
+
+                    b.Property<double?>("Longitude")
+                        .HasColumnType("float");
 
                     b.Property<string>("RejectionReason")
                         .HasMaxLength(1000)
@@ -2465,6 +2570,55 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                     b.HasIndex("OfferId", "ReadAtUtc");
 
                     b.ToTable("AdminBrowserVoucherStockReads", "dbo");
+                });
+
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.IdentitySocial.UserAvatarRow", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<byte[]>("Png")
+                        .IsRequired()
+                        .HasMaxLength(1048576)
+                        .HasColumnType("varbinary(max)");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("UserAvatars", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_UserAvatars_PngSize", "DATALENGTH([Png]) BETWEEN 1 AND 1048576");
+                        });
+                });
+
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.IdentitySocial.UserModerationAuditRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)");
+
+                    b.Property<string>("ActorUserId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateTimeOffset>("OccurredAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("TargetUserId")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TargetUserId", "OccurredAtUtc");
+
+                    b.ToTable("UserModerationAudit", "dbo");
                 });
 
             modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.IdentitySocial.UserRoleAssignmentRow", b =>
@@ -3354,6 +3508,21 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Wayhunter.Domain.Modules.IdentitySocial.Entities.UserFollowRelationship", b =>
+                {
+                    b.HasOne("Wayhunter.Domain.Modules.IdentitySocial.Entities.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("FollowedUserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("Wayhunter.Domain.Modules.IdentitySocial.Entities.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("FollowerUserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Wayhunter.Domain.Modules.IdentitySocial.Entities.UserProfile", b =>
                 {
                     b.HasOne("Wayhunter.Domain.Modules.IdentitySocial.Entities.UserAccount", null)
@@ -3686,6 +3855,22 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.Games.GameCreatorPictureRow", b =>
+                {
+                    b.HasOne("Wayhunter.Domain.Modules.IdentitySocial.Entities.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("CreatorUserId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.HasOne("Wayhunter.Infrastructure.Persistence.Models.Games.GameStepRow", null)
+                        .WithMany()
+                        .HasForeignKey("GameId", "StepNumber")
+                        .HasPrincipalKey("GameId", "StepNumber")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.Games.GameDraftCreateOperationRow", b =>
                 {
                     b.HasOne("Wayhunter.Domain.Modules.IdentitySocial.Entities.UserAccount", null)
@@ -3861,6 +4046,15 @@ namespace Wayhunter.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Wayhunter.Infrastructure.Persistence.Models.IdentitySocial.UserAvatarRow", b =>
+                {
+                    b.HasOne("Wayhunter.Domain.Modules.IdentitySocial.Entities.UserAccount", null)
+                        .WithOne()
+                        .HasForeignKey("Wayhunter.Infrastructure.Persistence.Models.IdentitySocial.UserAvatarRow", "UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

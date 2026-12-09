@@ -11,7 +11,10 @@ public sealed class HunterMediaUnavailableException : Exception
     public HunterMediaUnavailableException() : base("Trusted Hunter media verification is not configured.") { }
 }
 
-public sealed class HunterEvidenceConflictException(string message) : Exception(message);
+public sealed class HunterEvidenceConflictException(string message, string? reason = null) : Exception(message)
+{
+    public string? Reason { get; } = reason;
+}
 
 public sealed class HunterEvidenceService
 {
@@ -57,7 +60,7 @@ public sealed class HunterEvidenceService
         var receiptHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(verified.ReceiptDigest)));
         var result = await _store.BindAsync(submissionId, request.CaptureSessionId, ownerUserId,
             owner, verified with { ProviderAssetId = assetHash, ReceiptDigest = receiptHash }, now, cancellationToken);
-        if (!result.Bound) throw new HunterEvidenceConflictException("Evidence or capture session is already used or ineligible.");
+        if (!result.Bound) throw new HunterEvidenceConflictException("Evidence or capture session is already used or ineligible.", result.RejectionCode);
         return result;
     }
 }

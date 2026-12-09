@@ -10,4 +10,6 @@ public sealed record MyGameAttemptDto(
     DateTimeOffset? DeadlineUtc,
     GameProgressStatus Status,
     int CurrentStepNumber,
-    int TotalSteps);
+    int TotalSteps,
+    bool IsVerifiedWinner = false,
+    int? PostedWinnerRewardCoins = null);

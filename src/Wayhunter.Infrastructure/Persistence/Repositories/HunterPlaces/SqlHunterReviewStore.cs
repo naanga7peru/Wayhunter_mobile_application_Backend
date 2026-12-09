@@ -8,8 +8,10 @@ using Wayhunter.Application.Modules.HunterPlaces.Dtos;
 using Wayhunter.Application.Modules.HunterPlaces.Interfaces;
 using Wayhunter.Domain.Modules.HunterPlaces.Entities;
 using Wayhunter.Domain.Modules.HunterPlaces.Enums;
+using Wayhunter.Domain.Modules.IdentitySocial.Enums;
 using Wayhunter.Infrastructure.Persistence.DbContexts;
 using Wayhunter.Infrastructure.Persistence.Models.HunterPlaces;
+using Wayhunter.Infrastructure.Persistence.Models.IdentitySocial;
 
 namespace Wayhunter.Infrastructure.Persistence.Repositories.HunterPlaces;
 
@@ -34,93 +36,80 @@ public sealed class SqlHunterReviewStore : IHunterReviewStore
         cancellationToken.ThrowIfCancellationRequested();
         ValidateDecision(decision);
 
-        await using var transaction = await _db.Database.BeginTransactionAsync(
-            IsolationLevel.Serializable,
-            cancellationToken);
-
-        var submission = await _db.HunterSubmissions
-            .FromSqlInterpolated(
-                $"SELECT * FROM [Hunter_Submissions] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {decision.HunterSubmissionId}")
-            .AsNoTracking()
-            .SingleOrDefaultAsync(cancellationToken);
-
-        if (submission is null ||
-            submission.Status != HunterSubmissionStatus.PendingReview)
+        var strategy = _db.Database.CreateExecutionStrategy();
+        var attempt = 0;
+        return await strategy.ExecuteAsync(async () =>
         {
-            return null;
-        }
+            if (attempt++ > 0)
+                _db.ChangeTracker.Clear();
 
-        if (!submission.SubmittedAtUtc.HasValue ||
-            submission.SubmittedAtUtc.Value == default ||
-            submission.SubmittedAtUtc.Value.Offset != TimeSpan.Zero ||
-            decision.ReviewedAtUtc < submission.SubmittedAtUtc.Value)
-        {
-            throw new InvalidOperationException(
-                "Hunter submission timestamps are invalid for review.");
-        }
+            await using var transaction = await _db.Database.BeginTransactionAsync(
+                IsolationLevel.Serializable,
+                cancellationToken);
 
-        if (decision.ResultingStatus == HunterSubmissionStatus.Approved)
-        {
-            var verified = await _db.HunterEvidence.AsNoTracking()
-                .Where(x => x.HunterSubmissionId == decision.HunterSubmissionId &&
-                            x.OwnerUserId == submission.UserId &&
-                            x.ProviderVerifiedAtUtc != null &&
-                            x.CaptureSessionId != null &&
-                            x.ProviderAssetIdHash != null &&
-                            x.ProviderReceiptDigest != null)
-                .OrderBy(x => x.UploadedAtUtc)
-                .ToListAsync(cancellationToken);
-            var sessionIds = verified.Where(x => x.CaptureSessionId.HasValue)
-                .Select(x => x.CaptureSessionId!.Value).ToArray();
-            var boundSessions = await _db.HunterCaptureSessions.AsNoTracking()
-                .Where(x => sessionIds.Contains(x.Id))
-                .ToDictionaryAsync(x => x.Id, cancellationToken);
-            bool ownerIdentityValid = Guid.TryParseExact(submission.UserId, "D", out var ownerHunterId);
-            if (verified.Count != 2 ||
-                verified[0].EvidenceType != HunterEvidenceType.Guided360Video ||
-                verified[1].EvidenceType != HunterEvidenceType.LivePhoto ||
-                verified[0].UploadedAtUtc >= verified[1].CapturedAtUtc ||
-                verified.Any(x => x.CapturedAtUtc > x.UploadedAtUtc) ||
-                !ownerIdentityValid || boundSessions.Count != 2 ||
-                verified.Any(e => !boundSessions.TryGetValue(e.CaptureSessionId!.Value, out var session) ||
-                    session.HunterSubmissionId != decision.HunterSubmissionId ||
-                    session.HunterId != ownerHunterId || session.OwnerUserId != submission.UserId ||
-                    !session.IsConsumed || session.IsRevoked ||
-                    e.CapturedAtUtc < session.IssuedAtUtc || e.CapturedAtUtc >= session.ExpiresAtUtc))
+            var submission = await _db.HunterSubmissions
+                .FromSqlInterpolated(
+                    $"SELECT * FROM [Hunter_Submissions] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {decision.HunterSubmissionId}")
+                .AsNoTracking()
+                .SingleOrDefaultAsync(cancellationToken);
+
+            if (submission is null ||
+                submission.Status != HunterSubmissionStatus.PendingReview)
+            {
+                return null;
+            }
+
+            if (string.Equals(submission.UserId, decision.ReviewerUserId, StringComparison.OrdinalIgnoreCase))
+                throw new UnauthorizedAccessException("A reporter cannot review their own submission.");
+            if (!await new SqlHunterEvidenceStore(_db).HasCompleteVerifiedEvidenceAsync(
+                    submission.Id, submission.UserId, cancellationToken))
+                throw new InvalidOperationException("Verified live video evidence is required for review.");
+            if (!await _db.Users.AsNoTracking().AnyAsync(x => x.UserId == decision.ReviewerUserId &&
+                    x.Status == UserAccountStatus.Active && x.DeletionRequestedAtUtc == null, cancellationToken) ||
+                !await _db.UserRoleAssignments.AsNoTracking().AnyAsync(x => x.UserId == decision.ReviewerUserId &&
+                    x.Role == "Admin" && x.Status == "Active" && x.RevokedAtUtc == null, cancellationToken) ||
+                !await _db.Set<AdminBrowserReadGrant>().AsNoTracking().AnyAsync(x =>
+                    x.UserId == decision.ReviewerUserId && x.Permission == "hunter.verification.write" &&
+                    x.ResourceType == "hunterSubmission" && x.ResourceId == decision.HunterSubmissionId &&
+                    x.GrantedAtUtc <= decision.ReviewedAtUtc && x.RevokedAtUtc == null &&
+                    (x.ExpiresAtUtc == null || x.ExpiresAtUtc > decision.ReviewedAtUtc), cancellationToken))
+                throw new UnauthorizedAccessException("Hunter review permission is unavailable.");
+
+            if (!submission.SubmittedAtUtc.HasValue ||
+                submission.SubmittedAtUtc.Value == default ||
+                submission.SubmittedAtUtc.Value.Offset != TimeSpan.Zero ||
+                decision.ReviewedAtUtc < submission.SubmittedAtUtc.Value)
             {
                 throw new InvalidOperationException(
-                    "A Hunter submission cannot be approved without complete verified evidence.");
+                    "Hunter submission timestamps are invalid for review.");
             }
-        }
 
-        var updated = await _db.HunterSubmissions
-            .Where(x => x.Id == decision.HunterSubmissionId &&
-                        x.Status == HunterSubmissionStatus.PendingReview)
-            .ExecuteUpdateAsync(
-                setters => setters.SetProperty(
-                    x => x.Status,
-                    decision.ResultingStatus),
-                cancellationToken);
+            var updated = await _db.HunterSubmissions
+                .Where(x => x.Id == decision.HunterSubmissionId &&
+                            x.Status == HunterSubmissionStatus.PendingReview)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(
+                        x => x.Status,
+                        decision.ResultingStatus),
+                    cancellationToken);
 
-        if (updated != 1)
-        {
-            return null;
-        }
+            if (updated != 1)
+                return null;
 
-        _db.HunterReviewDecisions.Add(decision);
+            _db.HunterReviewDecisions.Add(decision);
 
-        await _db.HunterCaptureSessions
-            .Where(x => x.HunterSubmissionId == decision.HunterSubmissionId &&
-                        !x.IsConsumed &&
-                        !x.IsRevoked)
-            .ExecuteUpdateAsync(
-                setters => setters.SetProperty(x => x.IsRevoked, true),
-                cancellationToken);
+            await _db.HunterCaptureSessions
+                .Where(x => x.HunterSubmissionId == decision.HunterSubmissionId &&
+                            !x.IsConsumed && !x.IsRevoked)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(x => x.IsRevoked, true),
+                    cancellationToken);
 
-        await _db.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+            await _db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
 
-        return ToResponse(submission, decision.ResultingStatus);
+            return ToResponse(submission, decision.ResultingStatus);
+        });
     }
 
     private static void ValidateDecision(HunterReviewDecision? decision)

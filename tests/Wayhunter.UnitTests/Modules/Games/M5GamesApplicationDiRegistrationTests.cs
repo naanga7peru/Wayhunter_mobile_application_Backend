@@ -71,8 +71,7 @@ public sealed class M5GamesApplicationDiRegistrationTests
         Assert.False(await scope.ServiceProvider
             .GetRequiredService<IGameClueMediaAccessVerifier>()
             .IsUsableCreatorClueMediaAsync(
-                "unverified-media",
-                "creator-001"));
+                new GameCreatorClueMediaScope("unverified-media", "creator-001", Guid.NewGuid(), 1)));
     }
 
     [Fact]

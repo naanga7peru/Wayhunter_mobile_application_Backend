@@ -7,5 +7,6 @@ public sealed record PrivateProfileDto(
     string? AvatarUrl,
     string? Bio,
     string Email,
-    string? PhoneNumber
+    string? PhoneNumber,
+    bool HasUploadedAvatar = false
 );
