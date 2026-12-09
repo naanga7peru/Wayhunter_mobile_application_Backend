@@ -12,4 +12,4 @@ public interface IHunterEvidenceStore
         CancellationToken cancellationToken = default);
 }
 
-public sealed record HunterEvidenceBindResult(bool Bound, bool Replayed, Guid EvidenceId);
+public sealed record HunterEvidenceBindResult(bool Bound, bool Replayed, Guid EvidenceId, string? RejectionCode = null);

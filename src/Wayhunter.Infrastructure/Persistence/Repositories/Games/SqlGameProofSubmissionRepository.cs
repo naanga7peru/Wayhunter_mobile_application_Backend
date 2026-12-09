@@ -97,22 +97,21 @@ public sealed class SqlGameProofSubmissionRepository
                 "Game proof submission requires SQL Server.");
         }
 
-        // The capture verifier is a non-idempotent external
-        // boundary. Never automatically replay the whole
-        // transaction after consuming a capture.
-        if (_db.Database.CreateExecutionStrategy()
-                .RetriesOnFailure)
-        {
-            throw new InvalidOperationException(
-                "Automatic SQL retries are not supported " +
-                "for Game capture consumption.");
-        }
-
         if (_db.Database.CurrentTransaction is not null)
         {
             throw new InvalidOperationException(
                 "An existing database transaction is not supported.");
         }
+
+        // The Cloudinary upload has already completed before this method is
+        // called. The verifier below only consumes the persisted operation in
+        // this same SQL transaction, so retry the SQL unit as a whole. Clearing
+        // tracked entities before each attempt prevents a rolled-back attempt
+        // from leaking its in-memory state into a retry.
+        var strategy = _db.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+        _db.ChangeTracker.Clear();
 
         await using var transaction =
             await _db.Database.BeginTransactionAsync(
@@ -131,6 +130,39 @@ public sealed class SqlGameProofSubmissionRepository
         {
             throw new KeyNotFoundException(
                 "Game not found.");
+        }
+
+        // A transient connection failure can happen after SQL committed but
+        // before the client received the response. Return the committed result
+        // for this one-use capture session instead of attempting a duplicate.
+        var completedOperation = await _db.GameProofSubmissionOperations
+            .AsNoTracking()
+            .SingleOrDefaultAsync(x =>
+                x.CaptureSessionId == cleanSessionId &&
+                x.GameId == command.GameId &&
+                x.AttemptId == command.AttemptId &&
+                x.AuthenticatedPlayerUserId == cleanPlayerId &&
+                x.State == GameProofSubmissionOperationState.Completed &&
+                x.EvidenceId != null,
+                cancellationToken);
+        if (completedOperation?.EvidenceId is Guid completedEvidenceId)
+        {
+            var existingEvidence = await _db.GameProofEvidence
+                .AsNoTracking()
+                .SingleOrDefaultAsync(x =>
+                    x.Id == completedEvidenceId &&
+                    x.GameId == command.GameId &&
+                    x.AttemptId == command.AttemptId,
+                    cancellationToken);
+            if (existingEvidence is not null)
+            {
+                return new GameEvidence(
+                    existingEvidence.Id,
+                    existingEvidence.AttemptId,
+                    existingEvidence.StepNumber,
+                    existingEvidence.MediaId,
+                    existingEvidence.SubmittedAtUtc);
+            }
         }
 
         var game = await new SqlGameRepository(_db)
@@ -324,6 +356,21 @@ public sealed class SqlGameProofSubmissionRepository
                     "Game camera proof verification failed.");
             }
 
+            var operation = await _db.GameProofSubmissionOperations
+                .SingleOrDefaultAsync(x =>
+                    x.CaptureSessionId == cleanSessionId &&
+                    x.GameId == command.GameId &&
+                    x.AttemptId == command.AttemptId &&
+                    x.AuthenticatedPlayerUserId == cleanPlayerId,
+                    cancellationToken);
+            if (operation is null || operation.State != GameProofSubmissionOperationState.CaptureConsumed)
+                throw new InvalidOperationException("The verified proof operation could not be finalized.");
+            operation.State = GameProofSubmissionOperationState.Completed;
+            operation.EvidenceId = evidence.Id;
+            operation.ProviderConsumptionConfirmedAtUtc = nowUtc;
+            operation.UpdatedAtUtc = nowUtc;
+            await _db.SaveChangesAsync(cancellationToken);
+
             await transaction.CommitAsync(cancellationToken);
 
             return evidence;
@@ -334,5 +381,6 @@ public sealed class SqlGameProofSubmissionRepository
             _db.Entry(evidenceRow).State =
                 EntityState.Detached;
         }
+        });
     }
 }

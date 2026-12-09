@@ -23,10 +23,10 @@ public sealed class PreviewTripRouteService
     {
         if (stops is null ||
             stops.Count < 2 ||
-            stops.Count > 27)
+            stops.Count > 25)
         {
             throw new ArgumentException(
-                "Route requires 2 to 27 ordered stops.");
+                "Route requires 2 to 25 ordered stops.");
         }
 
         foreach (var stop in stops)

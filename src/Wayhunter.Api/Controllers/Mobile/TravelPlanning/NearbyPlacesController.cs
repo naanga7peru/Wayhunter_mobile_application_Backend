@@ -89,8 +89,7 @@ public sealed class NearbyPlacesController : ControllerBase
 
         var settings = _options.Value;
 
-        if (!settings.EnablePlaces ||
-            settings.Validate().Count > 0)
+        if (!settings.EnableOverpassNearby)
         {
             return StatusCode(
                 StatusCodes.Status503ServiceUnavailable,
@@ -111,17 +110,24 @@ public sealed class NearbyPlacesController : ControllerBase
 
             if (!result.IsSuccess)
             {
+                if (result.FailureReason == "rate_limited")
+                    return StatusCode(StatusCodes.Status429TooManyRequests,
+                        new { code = "NEARBY_PROVIDER_RATE_LIMITED" });
+                if (result.FailureReason == "timeout")
+                    return StatusCode(StatusCodes.Status504GatewayTimeout,
+                        new { code = "NEARBY_PROVIDER_TIMEOUT" });
                 return StatusCode(
                     StatusCodes.Status503ServiceUnavailable,
                     new { code = "NEARBY_PROVIDER_UNAVAILABLE" });
             }
 
-            // Google results are suggestions,
+            // OSM results are suggestions,
             // NOT M4 Hunter-approved locations.
             return Ok(new
             {
                 radiusMeters = 1000,
                 hunterVerified = false,
+                attribution = "© OpenStreetMap contributors",
                 places = result.Places
             });
         }

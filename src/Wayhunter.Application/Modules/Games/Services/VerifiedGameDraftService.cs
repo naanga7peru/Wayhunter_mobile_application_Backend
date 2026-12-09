@@ -38,6 +38,7 @@ public sealed class VerifiedGameDraftService
         await _mediaService.ValidateCreatorClueMediaAsync(
             creatorUserId,
             request,
+            Guid.Empty,
             cancellationToken);
 
         // Save only after validation succeeds.
@@ -55,7 +56,7 @@ public sealed class VerifiedGameDraftService
         CancellationToken cancellationToken = default)
     {
         await _mediaService.ValidateCreatorClueMediaAsync(
-            creatorUserId, request, cancellationToken);
+            creatorUserId, request, Guid.Empty, cancellationToken);
         return await _gameService.CreateGameDraftIdempotentlyAsync(
             creatorUserId, request, idempotencyKey, payloadHash, cancellationToken);
     }
@@ -81,6 +82,7 @@ public sealed class VerifiedGameDraftService
         await _mediaService.ValidateCreatorClueMediaAsync(
             actorUserId,
             request,
+            gameId,
             cancellationToken);
 
         // Update only after checks succeed.

@@ -36,14 +36,19 @@ public sealed class GamesReadController : ControllerBase
     [ProducesResponseType(typeof(IReadOnlyList<PublicGameSummaryDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status401Unauthorized)]
     [ProducesResponseType(typeof(ApiErrorResponse), StatusCodes.Status503ServiceUnavailable)]
-    public async Task<IActionResult> List(CancellationToken cancellationToken)
+    public async Task<IActionResult> List(
+        [FromQuery] string? district,
+        CancellationToken cancellationToken)
     {
+        if (district?.Trim().Length > 100)
+            return Error(StatusCodes.Status400BadRequest, "GAMES_INVALID_DISTRICT", "District must be 100 characters or fewer.");
+
         if (!await HasActiveAccountAsync(cancellationToken))
             return Error(StatusCodes.Status401Unauthorized, "AUTHENTICATION_REQUIRED", "A valid active account is required.");
 
         try
         {
-            return Ok(await _availableGames.ExecuteAsync(cancellationToken));
+            return Ok(await _availableGames.ExecuteAsync(cancellationToken, district?.Trim()));
         }
         catch (GamesReadDependencyUnavailableException)
         {

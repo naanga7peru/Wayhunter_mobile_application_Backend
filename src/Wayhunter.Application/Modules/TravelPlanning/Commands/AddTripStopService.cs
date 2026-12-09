@@ -27,6 +27,9 @@ public sealed class AddTripStopService
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        if (request.PlaceId?.StartsWith("mbt_", StringComparison.Ordinal) == true)
+            throw new ArgumentException("Temporary Mapbox locations cannot be saved to a trip.");
+
         if (tripPlanId == Guid.Empty)
             throw new ArgumentException("Trip Plan ID is required.");
 

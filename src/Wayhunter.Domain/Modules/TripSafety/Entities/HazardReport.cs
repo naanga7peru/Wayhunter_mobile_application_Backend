@@ -109,11 +109,16 @@ public sealed class HazardReport
                 "Valid private photo asset reference is required.");
         }
 
-        // Store only an opaque asset identifier, not a URL.
+        // Cloudinary's private asset reference uses an opaque custom scheme
+        // (cloudinary:authenticated:image:...), which Uri.TryCreate also
+        // classifies as an absolute URI. Reject actual public web URLs while
+        // allowing that verified, non-deliverable identifier.
         if (Uri.TryCreate(
-            photoAssetReference.Trim(),
-            UriKind.Absolute,
-            out _))
+                photoAssetReference.Trim(),
+                UriKind.Absolute,
+                out var photoUri) &&
+            (photoUri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+             photoUri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)))
         {
             throw new ArgumentException(
                 "Photo reference must not be a public URL.");

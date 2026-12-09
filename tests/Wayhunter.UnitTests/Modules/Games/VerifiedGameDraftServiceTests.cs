@@ -74,8 +74,7 @@ public sealed class VerifiedGameDraftServiceTests
         }
 
         public Task<bool> IsUsableCreatorClueMediaAsync(
-            string mediaAssetId,
-            string creatorUserId,
+            GameCreatorClueMediaScope scope,
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -83,8 +82,8 @@ public sealed class VerifiedGameDraftServiceTests
             CallCount++;
 
             return Task.FromResult(
-                creatorUserId == CreatorId &&
-                _allowed.Contains(mediaAssetId));
+                scope.CreatorUserId == CreatorId &&
+                _allowed.Contains(scope.MediaId));
         }
     }
 

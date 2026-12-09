@@ -18,10 +18,8 @@ public interface IGameSubmissionStore
     // 5. Preserve the creator name snapshot.
     // 6. Reject concurrent or duplicate submissions.
     //
-    // SQL implementation will be added after
-    // shared database migration approval.
-
     Task<GameAdminQueueItemDto> SubmitDraftAndEnqueueAsync(
         ApprovalIdentitySnapshotDto identity,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        byte[]? expectedRevision = null);
 }

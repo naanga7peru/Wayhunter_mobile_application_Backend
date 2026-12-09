@@ -72,6 +72,9 @@ public sealed class CreateTripPlanService
                 if (stop is null)
                     throw new ArgumentException("Initial stops are required to be non-null.");
 
+                if (stop.PlaceId?.StartsWith("mbt_", StringComparison.Ordinal) == true)
+                    throw new ArgumentException("Temporary Mapbox locations cannot be saved to a trip.");
+
                 var added = tripPlan.AddStop(stop.Name, stop.PlaceId, stop.Latitude, stop.Longitude);
                 if (!seen.Add((added.Name.ToUpperInvariant(), added.PlaceId, added.Latitude, added.Longitude)))
                     throw new ArgumentException("Initial stops must be distinct.");

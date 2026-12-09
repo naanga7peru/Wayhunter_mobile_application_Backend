@@ -117,11 +117,6 @@ public sealed partial class InMemoryGameSubmissionStore
             {
                 // Validate both attempt start time
                 // and deadline using shared rules.
-                GameAttemptDeadlineRules.EnsureActive(
-                    existing.Attempt.StartedAtUtc,
-                    existing.DeadlineUtc,
-                    nowUtc);
-
                 // Only active attempts can resume.
                 if (existing.Progress.Status !=
                         GameProgressStatus.InProgress &&
@@ -131,6 +126,17 @@ public sealed partial class InMemoryGameSubmissionStore
                     throw new InvalidOperationException(
                         "Existing Game attempt is not active.");
                 }
+
+                var effectiveDeadlineUtc =
+                    GameAttemptDeadlineRules.CalculateDeadlineUtc(
+                        existing.Attempt.StartedAtUtc,
+                        game.ExpiresAtUtc.Value);
+                GameAttemptDeadlineRules.EnsureActive(
+                    existing.Attempt.StartedAtUtc,
+                    effectiveDeadlineUtc,
+                    nowUtc);
+                existing = (existing.Attempt, existing.Progress, effectiveDeadlineUtc);
+                _gameAttempts[key] = existing;
 
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -142,7 +148,7 @@ public sealed partial class InMemoryGameSubmissionStore
                             existing.Attempt.PlayerUserId,
                         StartedAtUtc:
                             existing.Attempt.StartedAtUtc,
-                        DeadlineUtc: existing.DeadlineUtc,
+                        DeadlineUtc: effectiveDeadlineUtc,
                         CurrentStepNumber:
                             existing.Progress.CurrentStepNumber,
                         ResumedExistingAttempt: true));
@@ -157,7 +163,6 @@ public sealed partial class InMemoryGameSubmissionStore
             var deadlineUtc =
                 GameAttemptDeadlineRules.CalculateDeadlineUtc(
                     nowUtc,
-                    game.DurationMinutes.Value,
                     game.ExpiresAtUtc.Value);
 
             // =====================================

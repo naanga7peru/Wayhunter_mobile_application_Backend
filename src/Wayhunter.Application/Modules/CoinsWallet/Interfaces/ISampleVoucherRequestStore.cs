@@ -21,6 +21,13 @@ public interface ISampleVoucherRequestStore
         Guid requestId,
         CancellationToken cancellationToken = default);
 
+    Task<SampleVoucherRequestPage> ListOwnedRequestsAsync(
+        string ownerUserId,
+        int page,
+        int pageSize,
+        bool issuedOnly,
+        CancellationToken cancellationToken = default);
+
     Task<SampleVoucherRequestResponse> CancelAsync(
         string ownerUserId,
         Guid requestId,

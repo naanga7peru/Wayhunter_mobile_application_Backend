@@ -24,6 +24,17 @@ public sealed class GamesReadQueryServicesTests
     }
 
     [Fact]
+    public async Task AvailableGames_ForwardsOptionalDistrictToStore()
+    {
+        var store = new AvailableStore();
+        var service = new GetAvailableGamesQueryService(store, new FixedTimeProvider(Now));
+
+        await service.ExecuteAsync(district: "Mannar");
+
+        Assert.Equal("Mannar", store.ReceivedDistrict);
+    }
+
+    [Fact]
     public async Task PublicDetails_ReturnsNullForInaccessibleGame()
     {
         var service = new GetPublicGameDetailsQueryService(
@@ -63,12 +74,15 @@ public sealed class GamesReadQueryServicesTests
     private sealed class AvailableStore : IAvailableGamesQueryStore
     {
         public DateTimeOffset? ReceivedNowUtc { get; private set; }
+        public string? ReceivedDistrict { get; private set; }
 
         public Task<IReadOnlyList<PublicGameSummaryDto>> GetAvailableGamesAsync(
             DateTimeOffset nowUtc,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? district = null)
         {
             ReceivedNowUtc = nowUtc;
+            ReceivedDistrict = district;
             return Task.FromResult<IReadOnlyList<PublicGameSummaryDto>>([]);
         }
     }
@@ -77,7 +91,8 @@ public sealed class GamesReadQueryServicesTests
     {
         public Task<IReadOnlyList<PublicGameSummaryDto>> GetAvailableGamesAsync(
             DateTimeOffset nowUtc,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default,
+            string? district = null) =>
             Task.FromException<IReadOnlyList<PublicGameSummaryDto>>(
                 new InvalidOperationException("Storage unavailable."));
     }

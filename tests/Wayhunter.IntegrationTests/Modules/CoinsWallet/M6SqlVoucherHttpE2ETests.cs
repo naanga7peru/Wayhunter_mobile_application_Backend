@@ -153,6 +153,18 @@ public sealed class M6SqlVoucherHttpE2ETests
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         var pending = await replay.Content.ReadFromJsonAsync<SampleVoucherRequestResponse>();
         Assert.NotNull(pending);
+        const string ownerHistoryPath = "/api/mobile/coins-wallet/vouchers/requests";
+        using var firstHistory = await ownerClient.GetAsync(ownerHistoryPath + "?page=1&pageSize=1");
+        Assert.Equal(HttpStatusCode.OK, firstHistory.StatusCode);
+        Assert.True(firstHistory.Headers.CacheControl?.NoStore);
+        var requestHistory = await firstHistory.Content.ReadFromJsonAsync<SampleVoucherRequestPage>();
+        Assert.NotNull(requestHistory);
+        Assert.Equal(owner.UserId, requestHistory.OwnerUserId);
+        Assert.Equal(pending.RequestId, Assert.Single(requestHistory.Items).RequestId);
+        Assert.Equal(1, requestHistory.TotalCount);
+        using var unissuedHistory = await ownerClient.GetAsync(ownerHistoryPath + "?issuedOnly=true");
+        Assert.Equal(HttpStatusCode.OK, unissuedHistory.StatusCode);
+        Assert.Empty((await unissuedHistory.Content.ReadFromJsonAsync<SampleVoucherRequestPage>())!.Items);
         Assert.Equal(SampleVoucherRequestStatusDraft.Pending, pending.Status);
 
         using var reject = await adminClient.PostAsJsonAsync($"/api/admin/coins-wallet/vouchers/requests/{acceptedRequestId}/reject",
@@ -195,6 +207,18 @@ public sealed class M6SqlVoucherHttpE2ETests
         Assert.Equal("/private/demo-voucher-image", issuedVoucher.SampleImageReference);
         using var strangerAccess = await strangerClient.GetAsync($"/api/mobile/coins-wallet/vouchers/requests/{acceptedRequestId}/issued-voucher");
         Assert.Equal(HttpStatusCode.NotFound, strangerAccess.StatusCode);
+        using var issuedHistory = await ownerClient.GetAsync(ownerHistoryPath + "?issuedOnly=true");
+        Assert.Equal(HttpStatusCode.OK, issuedHistory.StatusCode);
+        Assert.Equal(acceptedRequestId, Assert.Single(
+            (await issuedHistory.Content.ReadFromJsonAsync<SampleVoucherRequestPage>())!.Items).RequestId);
+        var summaryBody = await issuedHistory.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("voucherCode", summaryBody, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("qrPayload", summaryBody, StringComparison.OrdinalIgnoreCase);
+        using var foreignHistory = await strangerClient.GetAsync(ownerHistoryPath);
+        Assert.Equal(HttpStatusCode.OK, foreignHistory.StatusCode);
+        Assert.Empty((await foreignHistory.Content.ReadFromJsonAsync<SampleVoucherRequestPage>())!.Items);
+        using var invalidPage = await ownerClient.GetAsync(ownerHistoryPath + "?pageSize=51");
+        Assert.Equal(HttpStatusCode.BadRequest, invalidPage.StatusCode);
         using var anonymousClient = factory.CreateClient();
         using var anonymousAccess = await anonymousClient.GetAsync($"/api/mobile/coins-wallet/vouchers/requests/{acceptedRequestId}/issued-voucher");
         Assert.Equal(HttpStatusCode.Unauthorized, anonymousAccess.StatusCode);

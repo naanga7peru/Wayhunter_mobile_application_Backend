@@ -8,4 +8,5 @@ public sealed record MyGameDto(
     string? Title,
     GameStatus Status,
     DateTimeOffset? ApprovedAtUtc,
-    DateTimeOffset? ExpiresAtUtc);
+    DateTimeOffset? ExpiresAtUtc,
+    string? RejectionReason = null);

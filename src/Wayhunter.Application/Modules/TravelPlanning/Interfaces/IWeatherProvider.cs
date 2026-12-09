@@ -1,12 +1,10 @@
-
-using System;
+﻿using System;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace Wayhunter.Application.Modules.TravelPlanning.Interfaces;
 
 // Provider-neutral weather contract.
-// External API integration will be added later.
 public interface IWeatherProvider
 {
     Task<WeatherProviderResult> GetCurrentWeatherAsync(
@@ -23,7 +21,27 @@ public sealed record WeatherObservation(
     string Condition,
     DateTimeOffset ObservedAtUtc,
     string ProviderName
-);
+)
+{
+    // Optional details for Mapbox 2D weather visualization.
+    public int? WeatherCode { get; init; }
+
+    public double? HumidityPercent { get; init; }
+
+    public double? FeelsLikeCelsius { get; init; }
+
+    public bool? IsDay { get; init; }
+
+    public double? PrecipitationMillimeters { get; init; }
+
+    public double? RainMillimeters { get; init; }
+
+    public double? CloudCoverPercent { get; init; }
+
+    public double? WindSpeedKmh { get; init; }
+
+    public double? WindDirectionDegrees { get; init; }
+}
 
 // Explicit success or failure response.
 public sealed record WeatherProviderResult(

@@ -64,6 +64,17 @@ public sealed class NearbyPlaceSearchService
                     place.Latitude,
                     place.Longitude)
                 <= NearbySearchRequestValidator.SearchRadiusMeters)
+            .DistinctBy(place => place.ProviderPlaceId)
+            .Select(place => place with
+            {
+                Category = request.Category.ToString().ToLowerInvariant(),
+                DistanceMeters = CalculateDistanceMeters(
+                    request.Latitude,
+                    request.Longitude,
+                    place.Latitude,
+                    place.Longitude)
+            })
+            .OrderBy(place => place.DistanceMeters)
             .ToArray();
 
         return new PlacesProviderResult(

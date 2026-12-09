@@ -12,9 +12,17 @@ public static class GameDraftValidator
         if (draft is null)
             throw new ArgumentNullException(nameof(draft));
 
+        if (draft.Latitude.HasValue != draft.Longitude.HasValue ||
+            draft.Latitude is double latitude && (!double.IsFinite(latitude) || latitude is < -90 or > 90) ||
+            draft.Longitude is double longitude && (!double.IsFinite(longitude) || longitude is < -180 or > 180))
+            throw new ArgumentException("Coordinates must be a valid latitude and longitude pair.");
+
         if (string.IsNullOrWhiteSpace(draft.Title))
             throw new ArgumentException(
                 "Game title is required.");
+
+        if (string.IsNullOrWhiteSpace(draft.District) || draft.District.Trim().Length > 100)
+            throw new ArgumentException("A valid Sri Lankan game district is required.");
 
         if (draft.DurationMinutes <= 0)
             throw new ArgumentOutOfRangeException(

@@ -18,9 +18,9 @@ namespace Wayhunter.Infrastructure.Persistence.Repositories.Games;
 /// <summary>
 /// M5 SQL proof review and progress persistence.
 ///
-/// Supports non-final stage approval and rejection.
-/// Final-stage completion is blocked until its dedicated
-/// SQL completion and winner policy is integrated.
+/// Supports stage-proof approval and rejection. Approval of
+/// the final stage creates a pending SQL completion for the
+/// separate Admin winner review workflow.
 ///
 /// Uses existing schema. No migrations or production DI.
 /// </summary>
@@ -282,28 +282,58 @@ public sealed class SqlGameProofReviewRepository
                     "Game stage must have exactly one pending proof.");
             }
 
-            // Final-stage approval must also create the
-            // PendingAdmin completion and evidence links.
-            // Do not silently mark it completed here.
-
-            if (command.Approved &&
-                progress.CurrentStepNumber == progress.TotalSteps)
+            bool finalApproval = command.Approved &&
+                progress.CurrentStepNumber == progress.TotalSteps;
+            GameCompletionResultRow? completion = null;
+            List<GameCompletionEvidenceRow>? completionEvidence = null;
+            if (finalApproval)
             {
-                throw new InvalidOperationException(
-                    "Final-stage approval requires the dedicated " +
-                    "SQL completion workflow.");
+                if (!attempt.DeadlineUtc.HasValue)
+                    throw new InvalidOperationException("Attempt deadline is unavailable.");
+
+                var priorApproved = await (
+                    from proof in _db.GameProofEvidence.AsNoTracking()
+                    join decision in _db.GameProofReviewDecisions.AsNoTracking()
+                        on proof.Id equals decision.EvidenceId
+                    where proof.AttemptId == command.AttemptId &&
+                          proof.GameId == command.GameId && decision.IsApproved &&
+                          proof.StepNumber < progress.TotalSteps
+                    select proof).ToListAsync(cancellationToken);
+
+                var allStageProofs = new List<GameProofEvidenceRow>(priorApproved) { evidence };
+                for (var stageNumber = 1; stageNumber <= progress.TotalSteps; stageNumber++)
+                {
+                    var proofs = allStageProofs.Where(x => x.StepNumber == stageNumber).ToArray();
+                    if (proofs.Length != 1 || proofs[0].SubmittedAtUtc < attempt.StartedAtUtc ||
+                        proofs[0].SubmittedAtUtc >= attempt.DeadlineUtc.Value)
+                        throw new InvalidOperationException("Every required Game stage must have exactly one timely approved proof.");
+                }
+
+                var completionId = Guid.NewGuid();
+                completion = new GameCompletionResultRow
+                {
+                    Id = completionId, GameId = command.GameId, AttemptId = command.AttemptId,
+                    PlayerUserId = attempt.PlayerUserId, AttemptStartedAtUtc = attempt.StartedAtUtc,
+                    AttemptDeadlineUtc = attempt.DeadlineUtc.Value,
+                    CompletedAtUtc = evidence.SubmittedAtUtc,
+                    Status = GameCompletionResultStatus.PendingAdmin
+                };
+                completionEvidence = allStageProofs.Select(x => new GameCompletionEvidenceRow
+                { CompletionResultId = completionId, EvidenceId = x.Id, AttemptId = command.AttemptId }).ToList();
             }
 
             int nextRejectionCount =
                 progress.RejectedEvidenceCount +
                 (command.Approved ? 0 : 1);
 
-            int nextStep = command.Approved
+            int nextStep = command.Approved && !finalApproval
                 ? progress.CurrentStepNumber + 1
                 : progress.CurrentStepNumber;
 
-            var nextStatus = command.Approved
-                ? GameProgressStatus.InProgress
+            var nextStatus = finalApproval
+                ? GameProgressStatus.Completed
+                : command.Approved
+                    ? GameProgressStatus.InProgress
                 : nextRejectionCount >= 3
                     ? GameProgressStatus.Rejected
                     : GameProgressStatus.InProgress;
@@ -350,6 +380,11 @@ public sealed class SqlGameProofReviewRepository
             try
             {
                 _db.GameProofReviewDecisions.Add(decisionRow);
+                if (completion is not null && completionEvidence is not null)
+                {
+                    _db.GameCompletionResults.Add(completion);
+                    _db.GameCompletionEvidence.AddRange(completionEvidence);
+                }
 
                 await _db.SaveChangesAsync(cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
@@ -411,13 +446,7 @@ public sealed class SqlGameProofReviewRepository
                 "reconstructed unambiguously.");
         }
 
-        if (decision.IsApproved &&
-            evidence.StepNumber == totalSteps)
-        {
-            throw new InvalidOperationException(
-                "Final-stage replay requires the dedicated " +
-                "SQL completion workflow.");
-        }
+        bool finalApproval = decision.IsApproved && evidence.StepNumber == totalSteps;
 
         int rejectedCount = history.Count(x =>
             !x.IsApproved &&
@@ -426,11 +455,13 @@ public sealed class SqlGameProofReviewRepository
               (x.ReviewedAtUtc < decision.ReviewedAtUtc ||
                x.DecisionId == decision.DecisionId))));
 
-        int resultStep = decision.IsApproved
+        int resultStep = decision.IsApproved && !finalApproval
             ? evidence.StepNumber + 1
             : evidence.StepNumber;
 
-        var resultStatus = !decision.IsApproved &&
+        var resultStatus = finalApproval
+            ? GameProgressStatus.Completed
+            : !decision.IsApproved &&
                            rejectedCount >= 3
             ? GameProgressStatus.Rejected
             : GameProgressStatus.InProgress;

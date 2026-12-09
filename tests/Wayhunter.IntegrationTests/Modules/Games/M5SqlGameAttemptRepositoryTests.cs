@@ -5,11 +5,15 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Wayhunter.Domain.Modules.CoinsWallet.Enums;
 using Wayhunter.Domain.Modules.Games.Entities;
 using Wayhunter.Domain.Modules.Games.Enums;
 using Wayhunter.Domain.Modules.IdentitySocial.Entities;
 using Wayhunter.Infrastructure.Persistence.DbContexts;
+using Wayhunter.Infrastructure.Persistence.Models.CoinsWallet;
+using Wayhunter.Infrastructure.Persistence.Models.Games;
 using Wayhunter.Infrastructure.Persistence.Repositories.Games;
+using Wayhunter.Infrastructure.Persistence.Repositories;
 using Xunit;
 
 namespace Wayhunter.IntegrationTests.Modules.Games;
@@ -72,7 +76,7 @@ public sealed class M5SqlGameAttemptRepositoryTests
         string PlayerUserId,
         DateTimeOffset ApprovedAtUtc);
 
-    private static async Task<TestSeed> SeedPublishedGameAsync()
+    private static async Task<TestSeed> SeedPublishedGameAsync(bool includeFutureClue = false)
     {
         // This test does not apply migrations.
         // The dedicated test database must already
@@ -118,10 +122,13 @@ public sealed class M5SqlGameAttemptRepositoryTests
             "Find the first checkpoint",
             null);
 
+        var future = new GameStep(Guid.NewGuid(), game.Id, 2);
         game.ReplaceDraftStages(
             creator.UserId,
-            new[] { step },
-            new[] { hint });
+            includeFutureClue ? new[] { step, future } : new[] { step },
+            includeFutureClue
+                ? new[] { hint, new GameHint(Guid.NewGuid(), future.Id, "Future checkpoint", null) }
+                : new[] { hint });
 
         game.SubmitForAdminReview(
             creator.UserId,
@@ -142,6 +149,34 @@ public sealed class M5SqlGameAttemptRepositoryTests
             creator.UserId,
             player.UserId,
             approvedAtUtc);
+    }
+
+    [M5SqlIntegrationFact]
+    public async Task CurrentStage_ReturnsOnlyActiveOwnersCurrentClue()
+    {
+        var seed = await SeedPublishedGameAsync(includeFutureClue: true);
+        try
+        {
+            await using var db = CreateContext();
+            var now = DateTimeOffset.UtcNow;
+            var attempt = await new SqlGameAttemptRepository(db)
+                .StartOrResumeAsync(seed.GameId, seed.PlayerUserId, now);
+            var reader = new SqlGamesReadRepository(db);
+            var stage = await reader.GetCurrentStageAsync(seed.GameId, attempt.AttemptId, seed.PlayerUserId, now);
+            Assert.Equal(1, stage.CurrentStepNumber);
+            Assert.Equal(2, stage.TotalSteps);
+            Assert.Equal("Find the first checkpoint", Assert.Single(stage.Hints).TextHint);
+            await Assert.ThrowsAsync<System.Collections.Generic.KeyNotFoundException>(() =>
+                reader.GetCurrentStageAsync(seed.GameId, attempt.AttemptId, seed.CreatorUserId, now));
+            await Assert.ThrowsAsync<System.Collections.Generic.KeyNotFoundException>(() =>
+                reader.GetCurrentStageAsync(seed.GameId, Guid.NewGuid(), seed.PlayerUserId, now));
+            await Assert.ThrowsAsync<System.Collections.Generic.KeyNotFoundException>(() =>
+                reader.GetCurrentStageAsync(seed.GameId, attempt.AttemptId, seed.PlayerUserId, attempt.DeadlineUtc));
+        }
+        finally
+        {
+            await CleanupAsync(seed);
+        }
     }
 
     private static async Task CleanupAsync(TestSeed seed)
@@ -443,6 +478,80 @@ public sealed class M5SqlGameAttemptRepositoryTests
                         x => x.GameId == seed.GameId &&
                              x.PlayerUserId == seed.PlayerUserId));
             }
+        }
+        finally
+        {
+            await CleanupAsync(seed);
+        }
+    }
+
+    [M5SqlIntegrationFact]
+    public async Task PlayerHistory_SeparatesFinalProof_WinnerDecision_AndPostedCredit()
+    {
+        var seed = await SeedPublishedGameAsync();
+        try
+        {
+            await using var db = CreateContext();
+            var started = await new SqlGameAttemptRepository(db).StartOrResumeAsync(
+                seed.GameId, seed.PlayerUserId, seed.ApprovedAtUtc.AddMinutes(1));
+            // Roll back all additional fixtures before the existing isolated cleanup.
+            await using var transaction = await db.Database.BeginTransactionAsync();
+            var progress = await db.GameAttemptProgress.SingleAsync(x => x.AttemptId == started.AttemptId);
+            progress.Status = GameProgressStatus.Completed;
+            await db.SaveChangesAsync();
+
+            var repository = new SqlGamesReadRepository(db);
+            var completed = Assert.Single(await repository.GetMyAttemptsAsync(seed.PlayerUserId));
+            Assert.False(completed.IsVerifiedWinner);
+            Assert.Null(completed.PostedWinnerRewardCoins);
+            var rankings = new SqlModuleLeaderboardReader(db);
+            Assert.DoesNotContain(
+                await rankings.ReadAsync(SqlModuleLeaderboardReader.Activity.Game, seed.CreatorUserId, default),
+                entry => entry.UserId == seed.PlayerUserId);
+
+            var verifiedAt = seed.ApprovedAtUtc.AddMinutes(2);
+            var admin = UserAccount.RegisterPending(
+                "SQL Test Reviewer", $"m5-review-{Guid.NewGuid():N}@example.invalid",
+                "test-only-password-hash-placeholder", verifiedAt);
+            admin.ActivateAfterVerifiedOtp(verifiedAt);
+            db.Users.Add(admin);
+            db.GameWinners.Add(new GameWinnerRow
+            {
+                GameId = seed.GameId, AttemptId = started.AttemptId, PlayerUserId = seed.PlayerUserId,
+                ApprovedByUserId = admin.UserId, ApprovedAtUtc = verifiedAt,
+            });
+            db.GameResultDecisions.Add(new GameResultDecisionRow
+            {
+                DecisionId = Guid.NewGuid(), GameId = seed.GameId, AttemptId = started.AttemptId,
+                AdminUserId = admin.UserId, IsApproved = true, OccurredAtUtc = verifiedAt,
+                CorrelationId = Guid.NewGuid(),
+            });
+            await db.SaveChangesAsync();
+            var pending = Assert.Single(await repository.GetMyAttemptsAsync(seed.PlayerUserId));
+            Assert.True(pending.IsVerifiedWinner);
+            Assert.Null(pending.PostedWinnerRewardCoins);
+            var winner = Assert.Single(
+                await rankings.ReadAsync(SqlModuleLeaderboardReader.Activity.Game, seed.CreatorUserId, default),
+                entry => entry.UserId == seed.PlayerUserId);
+            Assert.Equal(1, winner.Score);
+
+            var walletId = Guid.NewGuid();
+            db.CoinWallets.Add(new CoinWalletRow
+            {
+                Id = walletId, UserId = seed.PlayerUserId, PostedCoins = 100, LifetimeEarnedCoins = 100,
+            });
+            db.CoinLedgerEntries.Add(new CoinLedgerEntryRow
+            {
+                Id = Guid.NewGuid(), WalletId = walletId, DeltaCoins = 100,
+                RewardType = CoinRewardType.GameWinnerApproved, SourceRecordId = seed.GameId.ToString("D"),
+                RuleVersion = "test", CorrelationId = Guid.NewGuid(), RecordedAtUtc = verifiedAt,
+            });
+            await db.SaveChangesAsync();
+            var credited = Assert.Single(await repository.GetMyAttemptsAsync(seed.PlayerUserId));
+            Assert.True(credited.IsVerifiedWinner);
+            Assert.Equal(100, credited.PostedWinnerRewardCoins);
+            Assert.Empty(await repository.GetMyAttemptsAsync(seed.CreatorUserId));
+            await transaction.RollbackAsync();
         }
         finally
         {

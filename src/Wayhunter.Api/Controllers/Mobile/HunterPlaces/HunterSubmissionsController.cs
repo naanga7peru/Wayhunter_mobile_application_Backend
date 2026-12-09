@@ -21,17 +21,118 @@ public sealed class HunterSubmissionsController : ControllerBase
     private readonly ITrustedIdentityAccountReader _accounts;
     private readonly IHunterCaptureSubmissionAccessReader _captureAccess;
     private readonly HunterStartAuthorizedCaptureSessionHandler _startCapture;
+    private readonly IHunterEvidenceUploadService _mediaUpload;
+    private readonly HunterEvidenceService _evidence;
+    private readonly ILogger<HunterSubmissionsController>? _logger;
 
     public HunterSubmissionsController(
         HunterSubmissionStatusService status,
         ITrustedIdentityAccountReader accounts,
         IHunterCaptureSubmissionAccessReader captureAccess,
-        HunterStartAuthorizedCaptureSessionHandler startCapture)
+        HunterStartAuthorizedCaptureSessionHandler startCapture,
+        IHunterEvidenceUploadService mediaUpload,
+        HunterEvidenceService evidence,
+        ILogger<HunterSubmissionsController>? logger = null)
     {
         _status = status ?? throw new ArgumentNullException(nameof(status));
         _accounts = accounts ?? throw new ArgumentNullException(nameof(accounts));
         _captureAccess = captureAccess ?? throw new ArgumentNullException(nameof(captureAccess));
         _startCapture = startCapture ?? throw new ArgumentNullException(nameof(startCapture));
+        _mediaUpload = mediaUpload ?? throw new ArgumentNullException(nameof(mediaUpload));
+        _evidence = evidence ?? throw new ArgumentNullException(nameof(evidence));
+        _logger = logger;
+    }
+
+    [HttpPost("{submissionId:guid}/capture-sessions/{captureSessionId:guid}/evidence/{evidenceType}")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(84L * 1024 * 1024)]
+    [ProducesResponseType(StatusCodes.Status201Created)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status409Conflict)]
+    [ProducesResponseType<ApiErrorResponse>(StatusCodes.Status503ServiceUnavailable)]
+    public async Task<IActionResult> UploadCaptureEvidence(Guid submissionId, Guid captureSessionId,
+        string evidenceType, IFormFile? file, CancellationToken cancellationToken)
+    {
+        if (!TrustedIdentityAccessContract.TryResolveUserId(User, out var userId)) return Unauthorized();
+        if (!Enum.TryParse<HunterEvidenceType>(evidenceType, true, out var kind) || !Enum.IsDefined(kind) ||
+            file is null || file.Length <= 0)
+            return Error(StatusCodes.Status400BadRequest, "hunter_evidence_invalid", "A supported captured media file is required.");
+        var video = kind == HunterEvidenceType.Guided360Video;
+        var mime = video ? "video/mp4" : "image/jpeg";
+        var maxBytes = video ? 80L * 1024 * 1024 : 12L * 1024 * 1024;
+        if (file.Length > maxBytes || !string.Equals(file.ContentType, mime, StringComparison.OrdinalIgnoreCase))
+            return Error(StatusCodes.Status400BadRequest, "hunter_evidence_invalid", "The media type or file size is not supported.");
+
+        string? receipt = null;
+        var bound = false;
+        var stage = "access";
+        var started = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            var account = await _accounts.FindByUserIdAsync(userId, cancellationToken);
+            if (!TrustedIdentityAccessContract.IsActiveAccountOwner(userId, account)) return Unauthorized();
+            var submission = await _captureAccess.FindBySubmissionIdAsync(submissionId, cancellationToken);
+            if (submission is null || submission.OwnerUserId != userId) return SubmissionNotFound();
+            if (submission.Status != HunterSubmissionStatus.Draft)
+            {
+                _logger?.LogWarning("Hunter evidence rejected: reason=submission_not_draft submission={SubmissionId} session={SessionId} type={EvidenceType} status={Status} trace={TraceId}",
+                    submissionId, captureSessionId, kind, submission.Status, HttpContext.TraceIdentifier);
+                return Error(StatusCodes.Status409Conflict, "hunter_submission_not_eligible", "Only a draft can receive evidence.");
+            }
+
+            await using var stream = file.OpenReadStream();
+            var header = new byte[12];
+            var read = await stream.ReadAsync(header, cancellationToken);
+            var validSignature = video
+                ? read >= 8 && header.AsSpan(4, 4).SequenceEqual("ftyp"u8)
+                : read >= 3 && header[0] == 0xff && header[1] == 0xd8 && header[2] == 0xff;
+            if (!validSignature) return Error(StatusCodes.Status400BadRequest, "hunter_evidence_invalid", "The uploaded bytes do not match the expected capture format.");
+            stream.Position = 0;
+            stage = "cloudinary_upload";
+            receipt = await _mediaUpload.UploadAsync(stream, file.Length, mime, userId,
+                submissionId, captureSessionId, kind, cancellationToken);
+            _logger?.LogInformation("Hunter evidence stage {Stage} completed in {ElapsedMs} ms", stage, started.ElapsedMilliseconds);
+            stage = "receipt_verification_and_sql_bind";
+            started.Restart();
+            var result = await _evidence.BindAsync(userId, submissionId,
+                new HunterEvidenceBindRequestDto { CaptureSessionId = captureSessionId, EvidenceType = kind, ProviderReceipt = receipt },
+                cancellationToken);
+            _logger?.LogInformation("Hunter evidence stage {Stage} completed in {ElapsedMs} ms", stage, started.ElapsedMilliseconds);
+            bound = true;
+            return result.Replayed
+                ? Ok(new { evidenceId = result.EvidenceId, replayed = true })
+                : StatusCode(StatusCodes.Status201Created, new { evidenceId = result.EvidenceId });
+        }
+        catch (HunterMediaUnavailableException)
+        {
+            _logger?.LogWarning("Hunter evidence unavailable at {Stage} after {ElapsedMs} ms", stage, started.ElapsedMilliseconds);
+            return Error(StatusCodes.Status503ServiceUnavailable, "hunter_media_unavailable", "Trusted private media verification is not configured.");
+        }
+        catch (HunterEvidenceConflictException ex)
+        {
+            _logger?.LogWarning("Hunter evidence conflict: reason={Reason} submission={SubmissionId} session={SessionId} type={EvidenceType} trace={TraceId}",
+                ex.Reason ?? "unspecified", submissionId, captureSessionId, kind, HttpContext.TraceIdentifier);
+            return Error(StatusCodes.Status409Conflict, "hunter_evidence_conflict", ex.Message);
+        }
+        catch (ArgumentException ex)
+        { return Error(StatusCodes.Status400BadRequest, "hunter_evidence_invalid", ex.Message); }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            _logger?.LogError("Hunter evidence failed at {Stage} after {ElapsedMs} ms ({FailureType})",
+                stage, started.ElapsedMilliseconds, ex.GetType().Name);
+            return Error(StatusCodes.Status503ServiceUnavailable, "hunter_media_unavailable", "The private media upload or database verification failed.");
+        }
+        finally
+        {
+            if (receipt is not null && !bound)
+            {
+                try { await _mediaUpload.DeleteOrphanAsync(receipt, CancellationToken.None); }
+                catch (Exception) { /* Orphan remains authenticated/private; never fail the API response during cleanup. */ }
+            }
+        }
     }
 
     [HttpPost("{submissionId:guid}/capture-sessions")]
@@ -71,6 +172,8 @@ public sealed class HunterSubmissionsController : ControllerBase
 
             if (submission.Status != HunterSubmissionStatus.Draft)
             {
+                _logger?.LogWarning("Hunter capture session rejected: reason=submission_not_draft submission={SubmissionId} status={Status} trace={TraceId}",
+                    submissionId, submission.Status, HttpContext.TraceIdentifier);
                 return Error(StatusCodes.Status409Conflict,
                     "hunter_submission_not_eligible",
                     "The submission cannot start a capture session in its current state.");
@@ -184,7 +287,15 @@ public sealed class HunterSubmissionsController : ControllerBase
                     submission.District,
                     submission.Status,
                     submission.CreatedAtUtc,
-                    submission.SubmittedAtUtc));
+                    submission.SubmittedAtUtc,
+                    submission.Description,
+                    submission.Latitude,
+                    submission.Longitude,
+                    submission.GpsAccuracyMeters,
+                    submission.LocationCapturedAtUtc,
+                    submission.ReviewReason,
+                    submission.HasVerifiedVideo,
+                    submission.HasVerifiedPhoto));
         }
         catch (OperationCanceledException)
             when (cancellationToken.IsCancellationRequested)

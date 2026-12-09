@@ -13,6 +13,8 @@ public sealed class HunterDraftServiceTests
         public HunterSubmission? Submission { get; private set; }
         public string? KeyHash { get; private set; }
         public string? Digest { get; private set; }
+        public Task<HunterDraftRequestDto?> FindOwnedDraftAsync(Guid submissionId, string ownerUserId,
+            CancellationToken cancellationToken = default) => Task.FromResult<HunterDraftRequestDto?>(null);
         public Task<HunterSubmission> CreateAsync(HunterSubmission submission, string keyHash, string requestDigest,
             CancellationToken cancellationToken = default)
         { Submission = submission; KeyHash = keyHash; Digest = requestDigest; return Task.FromResult(submission); }

@@ -78,6 +78,23 @@ public sealed class SampleVoucherRequestService
             cancellationToken);
     }
 
+    public Task<SampleVoucherRequestPage> ListAsync(
+        ClaimsPrincipal? currentUser,
+        int page,
+        int pageSize,
+        bool issuedOnly,
+        CancellationToken cancellationToken = default)
+    {
+        var ownerId = RequireOwner(currentUser);
+        if (page < 1)
+            throw new ArgumentOutOfRangeException(nameof(page));
+        if (pageSize is < 1 or > 50)
+            throw new ArgumentOutOfRangeException(nameof(pageSize));
+
+        return _store.ListOwnedRequestsAsync(
+            ownerId, page, pageSize, issuedOnly, cancellationToken);
+    }
+
     public Task<SampleVoucherRequestResponse> CancelAsync(
         ClaimsPrincipal? currentUser,
         Guid requestId,

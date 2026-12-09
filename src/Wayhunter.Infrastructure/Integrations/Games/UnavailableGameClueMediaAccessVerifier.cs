@@ -11,8 +11,7 @@ public sealed class UnavailableGameClueMediaAccessVerifier
     : IGameClueMediaAccessVerifier
 {
     public Task<bool> IsUsableCreatorClueMediaAsync(
-        string mediaAssetId,
-        string creatorUserId,
+        GameCreatorClueMediaScope scope,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();

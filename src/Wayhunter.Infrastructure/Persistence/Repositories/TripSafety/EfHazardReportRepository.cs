@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 
 using Wayhunter.Application.Modules.TripSafety.Interfaces;
 using Wayhunter.Domain.Modules.TripSafety.Entities;
@@ -18,12 +19,15 @@ public sealed class EfHazardReportRepository
     : IHazardReportRepository
 {
     private readonly WayhunterSharedDbContext _context;
+    private readonly IConfiguration? _configuration;
 
     public EfHazardReportRepository(
-        WayhunterSharedDbContext context)
+        WayhunterSharedDbContext context,
+        IConfiguration? configuration = null)
     {
         _context = context ??
             throw new ArgumentNullException(nameof(context));
+        _configuration = configuration;
     }
 
     public async Task<HazardReportPage> GetAdminPageAsync(
@@ -64,7 +68,28 @@ public sealed class EfHazardReportRepository
             hazard,
             cancellationToken);
 
+        await AdminHazardReadGrantService.ProvisionAsync(
+            _context, _configuration, hazard, cancellationToken);
+
         await _context.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task AddVerifiedAsync(HazardReport hazard, VerifiedHazardEvidence evidence,
+        CancellationToken cancellationToken = default)
+    {
+        var strategy = _context.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
+        {
+            _context.ChangeTracker.Clear();
+            await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+            await _context.HazardReports.AddAsync(hazard, cancellationToken);
+            await AdminHazardReadGrantService.ProvisionAsync(_context, _configuration, hazard, cancellationToken);
+            await _context.SaveChangesAsync(cancellationToken);
+            await _context.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO dbo.HazardVerifiedPhotoEvidence (HazardId, ReporterUserId, ProviderAssetId, PrivateMediaReference, SubmissionId, CaptureSessionId, CapturedAtUtc) VALUES ({hazard.Id}, {evidence.ReporterUserId}, {evidence.ProviderAssetId}, {evidence.PrivateMediaReference}, {evidence.SubmissionId}, {evidence.CaptureSessionId}, {evidence.CapturedAtUtc})", cancellationToken);
+            await AdminHazardReadGrantService.ProvisionVerifiedModerationAsync(_context, _configuration, hazard, cancellationToken);
+            await _context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        });
     }
 
     public Task<HazardReport?> GetByIdAsync(
@@ -90,6 +115,8 @@ public sealed class EfHazardReportRepository
             .Where(x =>
                 (x.Status == HazardStatus.Reported ||
                  x.Status == HazardStatus.Verified) &&
+                (x.Description == null ||
+                 !x.Description.ToUpper().Contains("LOCAL DEMO TEST ONLY")) &&
                 x.ReportedAtUtc <= now &&
                 x.ExpiresAtUtc > now)
             .OrderByDescending(x => x.ReportedAtUtc)

@@ -28,5 +28,6 @@ public interface IAvailableGamesQueryStore
     Task<IReadOnlyList<PublicGameSummaryDto>>
         GetAvailableGamesAsync(
             DateTimeOffset nowUtc,
-            CancellationToken cancellationToken = default);
+            CancellationToken cancellationToken = default,
+            string? district = null);
 }

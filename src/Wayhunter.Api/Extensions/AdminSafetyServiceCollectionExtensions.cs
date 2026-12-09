@@ -25,6 +25,12 @@ public static class AdminSafetyServiceCollectionExtensions
 
     internal static async Task<bool> IsTrustedAdminAsync(HttpContext http, ClaimsPrincipal principal)
     {
+        // This identity is constructed only by AdminBrowserAuthentication after it validates
+        // the signed browser session, active Admin assignment, CSRF (writes), and module grant.
+        if (principal.Identity?.AuthenticationType == "WayhunterAdminBrowser")
+            return TrustedIdentityAccessContract.TryResolveUserId(principal, out _) &&
+                principal.IsInRole("Admin");
+
         if (principal.Identity?.AuthenticationType != SessionBearerAuthenticationHandler.SchemeName ||
             !TrustedIdentityAccessContract.TryResolveUserId(principal, out _) ||
             http.Request.Headers.Authorization.Count != 1 ||

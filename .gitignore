@@ -14,3 +14,14 @@ TestResults/
 secrets.json
 appsettings.Production.json
 **/coverage/
+**/artifacts/
+*.bak
+*.hazard-backup
+*.hazard-session-backup
+/GamesServiceCollectionExtensions.cs
+/scripts/grant_admin_game_inventory_localdb.sql
+/scripts/grant_admin_game_review_browser_access.sql
+/scripts/grant_admin_voucher_browser_access.sql
+/scripts/seed_flutter_e2e.ps1
+**/*.LocalDemo.sql
+/src/Wayhunter.Infrastructure/Persistence/Migrations/UserModerationAudit.pending.sql

@@ -75,7 +75,8 @@ public sealed partial class InMemoryGameSubmissionStore
     public Task<GameAdminQueueItemDto>
         SubmitDraftAndEnqueueAsync(
             ApprovalIdentitySnapshotDto identity,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            byte[]? expectedRevision = null)
     {
         ArgumentNullException.ThrowIfNull(identity);
         cancellationToken.ThrowIfCancellationRequested();
@@ -115,6 +116,11 @@ public sealed partial class InMemoryGameSubmissionStore
                 throw new UnauthorizedAccessException(
                     "Only the creator can submit this game.");
             }
+
+            if (expectedRevision is not null &&
+                (game.PersistenceRevision is null ||
+                 !game.PersistenceRevision.AsSpan().SequenceEqual(expectedRevision)))
+                throw new GameDraftRevisionConflictException();
 
             game.SubmitForAdminReview(
                 identity.UserId,

@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Wayhunter.Application.Modules.Games.Dtos;
 using Wayhunter.Application.Modules.Games.Interfaces;
+using Wayhunter.Application.Modules.Games.Services;
 using Wayhunter.Application.Modules.IdentitySocial.Dtos;
 using Wayhunter.Domain.Modules.Games.Enums;
 using Wayhunter.Infrastructure.Persistence.DbContexts;
@@ -19,7 +20,9 @@ public sealed class SqlGameSubmissionStore : IGameSubmissionStore
     }
 
     public async Task<GameAdminQueueItemDto> SubmitDraftAndEnqueueAsync(
-        ApprovalIdentitySnapshotDto identity, CancellationToken cancellationToken = default)
+        ApprovalIdentitySnapshotDto identity,
+        CancellationToken cancellationToken = default,
+        byte[]? expectedRevision = null)
     {
         ArgumentNullException.ThrowIfNull(identity);
         var strategy = _db.Database.CreateExecutionStrategy();
@@ -37,6 +40,8 @@ public sealed class SqlGameSubmissionStore : IGameSubmissionStore
                     throw new UnauthorizedAccessException("Only the creator can submit this draft.");
                 if (row.Status != GameStatus.Draft)
                     throw new InvalidOperationException("Only drafts can be submitted for review.");
+                if (expectedRevision is not null && !row.RowVersion.AsSpan().SequenceEqual(expectedRevision))
+                    throw new GameDraftRevisionConflictException();
                 var game = await _games.GetByIdAsync(identity.ItemId, cancellationToken)
                     ?? throw new KeyNotFoundException("Game draft not found.");
                 game.SubmitForAdminReview(identity.UserId, identity.ServerTimestampUtc);
@@ -45,7 +50,9 @@ public sealed class SqlGameSubmissionStore : IGameSubmissionStore
                 await _db.SaveChangesAsync(cancellationToken);
                 await tx.CommitAsync(cancellationToken);
                 return new GameAdminQueueItemDto(game.Id, identity.UserId,
-                    identity.DisplayNameSnapshot, game.Title!, identity.ServerTimestampUtc);
+                    identity.DisplayNameSnapshot, game.Title!, identity.ServerTimestampUtc,
+                    game.Description, game.District,
+                    GameAdminQueueItemDto.StageDetails(game));
             }
             catch
             {

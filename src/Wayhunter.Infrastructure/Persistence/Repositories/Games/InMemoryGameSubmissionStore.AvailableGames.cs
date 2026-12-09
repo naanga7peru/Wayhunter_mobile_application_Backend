@@ -23,7 +23,8 @@ public sealed partial class InMemoryGameSubmissionStore
     public Task<IReadOnlyList<PublicGameSummaryDto>>
         GetAvailableGamesAsync(
             DateTimeOffset nowUtc,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? district = null)
     {
         // Validate server UTC time.
         if (nowUtc == default ||
@@ -59,6 +60,9 @@ public sealed partial class InMemoryGameSubmissionStore
                     // Public details must be valid.
                     && !string.IsNullOrWhiteSpace(game.Title)
                     && game.DurationMinutes is > 0
+                    && (string.IsNullOrWhiteSpace(district) ||
+                        (!string.IsNullOrWhiteSpace(game.District) &&
+                         string.Equals(game.District.Trim(), district.Trim(), StringComparison.OrdinalIgnoreCase)))
 
                     // Reuse existing Game domain
                     // eligibility and expiry rules.

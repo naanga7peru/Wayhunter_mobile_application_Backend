@@ -30,7 +30,8 @@ public sealed class GameSubmissionService
         Guid gameId,
         UserAccount creator,
         DateTimeOffset serverTimestampUtc,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        byte[]? expectedRevision = null)
     {
         ArgumentNullException.ThrowIfNull(creator);
 
@@ -73,7 +74,8 @@ public sealed class GameSubmissionService
         return await _submissionStore
             .SubmitDraftAndEnqueueAsync(
                 identity,
-                cancellationToken);
+                cancellationToken,
+                expectedRevision);
     }
 
     private static bool IsEligibleCreator(UserAccount creator)

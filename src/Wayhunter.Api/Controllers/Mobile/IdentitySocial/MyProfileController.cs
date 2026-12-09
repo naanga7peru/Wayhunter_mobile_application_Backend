@@ -78,7 +78,10 @@ public sealed class MyProfileController : ControllerBase
         profile.UpdatePublicDetails(profile.AvatarUrl, request.Bio, now);
         await _db.SaveChangesAsync(cancellationToken);
 
-        return Ok(ProfileReadService.GetOwnerProfile(account, User, profile));
+        return Ok(ProfileReadService.GetOwnerProfile(account, User, profile) with
+        {
+            HasUploadedAvatar = await _db.UserAvatars.AnyAsync(x => x.UserId == userId, cancellationToken)
+        });
     }
 
     [HttpGet]
@@ -116,8 +119,10 @@ public sealed class MyProfileController : ControllerBase
 
         try
         {
-            return Ok(ProfileReadService.GetOwnerProfile(
-                account!, User, profile));
+            return Ok(ProfileReadService.GetOwnerProfile(account!, User, profile) with
+            {
+                HasUploadedAvatar = await _db.UserAvatars.AnyAsync(x => x.UserId == userId, cancellationToken)
+            });
         }
         catch (UnauthorizedAccessException)
         {
