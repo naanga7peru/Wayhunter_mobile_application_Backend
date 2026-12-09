@@ -475,6 +475,16 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
+// Serve the compiled Angular Admin UI only when it is included in the production image.
+var serveAdminUi = app.Environment.IsProduction() &&
+    app.Environment.WebRootFileProvider
+        .GetFileInfo("index.html").Exists;
+
+if (serveAdminUi)
+{
+    app.UseStaticFiles();
+}
+
 app.UseAuthentication();
 app.UseAdminBrowserReads();
 app.UseAuthorization();
@@ -484,6 +494,13 @@ app.MapAdminBrowserAuthentication();
 
 app.MapHub<TripLocationHub>(
     "/hubs/trip-location");
+
+// Restrict SPA fallbacks to Angular routes so unknown API paths remain HTTP 404.
+if (serveAdminUi)
+{
+    app.MapFallbackToFile("/login", "index.html");
+    app.MapFallbackToFile("/admin/{*path:nonfile}", "index.html");
+}
 
 app.Run();
 
