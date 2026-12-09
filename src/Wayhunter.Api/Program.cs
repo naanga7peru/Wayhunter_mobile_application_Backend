@@ -423,6 +423,21 @@ builder.Services.AddTripSafetyBatch2Services(builder.Configuration);
 builder.AddAdminBrowserAuthentication();
 var app = builder.Build();
 
+// Render terminates TLS at its trusted local reverse proxy.
+// Forward only the scheme; do not trust arbitrary proxies or forwarded hosts.
+if (app.Environment.IsProduction())
+{
+    var renderForwarding = new Microsoft.AspNetCore.Builder.ForwardedHeadersOptions
+    {
+        ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto,
+        ForwardLimit = 1
+    };
+    renderForwarding.KnownIPNetworks.Clear();
+    renderForwarding.KnownProxies.Clear();
+    renderForwarding.KnownProxies.Add(System.Net.IPAddress.Loopback);
+    app.UseForwardedHeaders(renderForwarding);
+}
+
 // Render Admin HTTPS diagnostics (temporary; does not change authentication).
 app.Use(async (context, next) =>
 {
