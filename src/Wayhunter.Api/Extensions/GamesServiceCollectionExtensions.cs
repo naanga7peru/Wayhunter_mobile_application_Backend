@@ -188,33 +188,42 @@ public static class GamesServiceCollectionExtensions
                 services.AddHttpClient<CloudinaryGameCreatorPictureProvider>(client => client.Timeout = TimeSpan.FromMinutes(3));
             }
 
-            // Attempt writes are a separately opted-in local development
+            // Explicit production opt-in for durable game start and stage reads.
+            if (environment?.IsProduction() == true &&
+                configuration.GetValue<bool>(SqlAttemptWriterFlag) &&
+                configuration.GetValue<bool>("Games:EnableProductionAttemptWriter") &&
+                configuration.GetValue<bool>("Identity:EnableSharedAuthentication"))
+            {
+                services.TryAddScoped<SqlGameAttemptRepository>();
 
+                services.RemoveAll<IStartGameAttemptStore>();
+                services.AddScoped<IStartGameAttemptStore>(sp =>
+                    sp.GetRequiredService<SqlGameAttemptRepository>());
 
-// Explicit production opt-in for durable game start and stage reads.
-if (environment?.IsProduction() == true &&
-    configuration.GetValue<bool>(SqlAttemptWriterFlag) &&
-    configuration.GetValue<bool>("Games:EnableProductionAttemptWriter") &&
-    configuration.GetValue<bool>("Identity:EnableSharedAuthentication"))
-{
-    services.TryAddScoped<SqlGameAttemptRepository>();
+                services.TryAddScoped<SqlGamesReadRepository>();
 
-    services.RemoveAll<IStartGameAttemptStore>();
-    services.AddScoped<IStartGameAttemptStore>(sp =>
-        sp.GetRequiredService<SqlGameAttemptRepository>());
+                services.RemoveAll<ICurrentGameStageQueryStore>();
+                services.AddScoped<ICurrentGameStageQueryStore>(sp =>
+                    sp.GetRequiredService<SqlGamesReadRepository>());
 
-    services.TryAddScoped<SqlGamesReadRepository>();
+                services.AddHttpClient<CloudinaryGameProofCaptureVerifier>(client =>
+                    client.Timeout = TimeSpan.FromMinutes(3));
 
-    services.RemoveAll<ICurrentGameStageQueryStore>();
-    services.AddScoped<ICurrentGameStageQueryStore>(sp =>
-        sp.GetRequiredService<SqlGamesReadRepository>());
+                // Explicit production opt-in for trusted, durable proof submission.
+                if (configuration.GetValue<bool>(
+                        "Games:EnableProductionProofSubmission"))
+                {
+                    services.RemoveAll<IGameProofCaptureVerifier>();
+                    services.AddScoped<IGameProofCaptureVerifier>(sp =>
+                        sp.GetRequiredService<CloudinaryGameProofCaptureVerifier>());
 
-    services.AddHttpClient<CloudinaryGameProofCaptureVerifier>(client =>
-        client.Timeout = TimeSpan.FromMinutes(3));
-}
+                    services.RemoveAll<ISubmitGameStageProofStore>();
+                    services.AddScoped<ISubmitGameStageProofStore,
+                        SqlGameProofSubmissionRepository>();
+                }
+            }
 
-
-            // capability. Production and other environments remain fail-closed.
+            // Development attempt writes retain the existing local opt-in.
             if (environment?.IsDevelopment() == true &&
                 configuration.GetValue<bool>(SqlAttemptWriterFlag))
             {
