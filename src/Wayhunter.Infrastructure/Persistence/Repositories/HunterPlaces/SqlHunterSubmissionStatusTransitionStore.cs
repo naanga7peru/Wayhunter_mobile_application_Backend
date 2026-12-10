@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Data;
 using System.Threading;
 using System.Threading.Tasks;
@@ -300,6 +300,7 @@ public sealed class SqlHunterSubmissionStatusTransitionStore
         Guid submissionId,
         CancellationToken ct)
     {
+        Console.WriteLine($"HUNTER_PROVISION configPresent={_configuration is not null}, enabled={IsEnabled("AdminHunterProductionProvisioning:Enabled")}, sql={_db.Database.IsSqlServer()}");
         if (_configuration is null ||
             !IsEnabled(
                 "AdminHunterProductionProvisioning:Enabled") ||
@@ -308,6 +309,7 @@ public sealed class SqlHunterSubmissionStatusTransitionStore
             return;
         }
 
+        Console.WriteLine("HUNTER_PROVISION configuration gate passed");
         // Production only.
         var environment =
             Environment.GetEnvironmentVariable(
@@ -324,6 +326,7 @@ public sealed class SqlHunterSubmissionStatusTransitionStore
             return;
         }
 
+        Console.WriteLine("HUNTER_PROVISION environment gate passed");
         // Restrict provisioning to the configured hosted database.
         var expectedDb = _configuration[
             "AdminHunterProductionProvisioning:DatabaseName"];
@@ -337,6 +340,7 @@ public sealed class SqlHunterSubmissionStatusTransitionStore
             return;
         }
 
+        Console.WriteLine("HUNTER_PROVISION database gate passed");
         // Only the explicitly authorized Admin account.
         var configuredAdminId = _configuration[
             "AdminHunterProductionProvisioning:AuthorizedAdminUserId"];
@@ -352,6 +356,7 @@ public sealed class SqlHunterSubmissionStatusTransitionStore
 
         var adminId = adminGuid.ToString("D");
 
+        Console.WriteLine("HUNTER_PROVISION admin ID format passed");
         // Verify active account.
         var activeAdmin = await _db.Users.AnyAsync(x =>
             x.UserId == adminId &&
@@ -359,6 +364,7 @@ public sealed class SqlHunterSubmissionStatusTransitionStore
             x.DeletionRequestedAtUtc == null,
             ct);
 
+        Console.WriteLine($"HUNTER_PROVISION activeAdmin={activeAdmin}");
         if (!activeAdmin)
             return;
 
@@ -371,6 +377,7 @@ public sealed class SqlHunterSubmissionStatusTransitionStore
                 x.RevokedAtUtc == null,
                 ct);
 
+        Console.WriteLine($"HUNTER_PROVISION activeAdminRole={activeAdminRole}");
         if (!activeAdminRole)
             return;
 
@@ -387,6 +394,7 @@ public sealed class SqlHunterSubmissionStatusTransitionStore
             return;
         }
 
+        Console.WriteLine("HUNTER_PROVISION pending status passed");
         // Prevent self-review and self-approval provisioning.
         if (string.Equals(
                 submission.UserId,
@@ -396,6 +404,7 @@ public sealed class SqlHunterSubmissionStatusTransitionStore
             return;
         }
 
+        Console.WriteLine("HUNTER_PROVISION ownership gate passed");
         // Require complete verified evidence.
         var verifiedEvidence =
             await new SqlHunterEvidenceStore(_db)
@@ -404,6 +413,7 @@ public sealed class SqlHunterSubmissionStatusTransitionStore
                     submission.UserId,
                     ct);
 
+        Console.WriteLine($"HUNTER_PROVISION verifiedEvidence={verifiedEvidence}");
         if (!verifiedEvidence)
             return;
 
@@ -467,6 +477,7 @@ public sealed class SqlHunterSubmissionStatusTransitionStore
             }
         }
 
+        Console.WriteLine("HUNTER_PROVISION saving grants");
         await _db.SaveChangesAsync(ct);
     }
 
