@@ -43,7 +43,18 @@ public static class IdentityPersistenceServiceCollectionExtensions
         services.TryAddSingleton(_ => new IdentityOtpVerifier(
             configuration["Authentication:Jwt:SigningSecret"] ?? string.Empty));
         services.AddHttpClient<ResendPasswordResetEmailSender>();
-        if (string.Equals(configuration["Identity:Email:Provider"], "GmailSmtp", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(configuration["Identity:Email:Provider"], "Brevo", StringComparison.OrdinalIgnoreCase))
+        {
+            services.AddHttpClient<BrevoEmailSender>(client =>
+                client.Timeout = TimeSpan.FromSeconds(20));
+
+            services.TryAddScoped<IIdentityOtpEmailSender>(sp =>
+                sp.GetRequiredService<BrevoEmailSender>());
+
+            services.TryAddScoped<IPasswordResetEmailSender>(sp =>
+                sp.GetRequiredService<BrevoEmailSender>());
+        }
+        else if (string.Equals(configuration["Identity:Email:Provider"], "GmailSmtp", StringComparison.OrdinalIgnoreCase))
         {
             services.TryAddSingleton<IGmailSmtpTransport, GmailSmtpTransport>();
             services.TryAddSingleton<GmailSmtpSender>();
