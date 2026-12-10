@@ -28,8 +28,19 @@ public sealed class WeatherController(
             return error;
 
         var result = await weather.GetAsync(latitude!.Value, longitude!.Value, cancellationToken);
+        System.Console.WriteLine(
+            $"WEATHER_DIAG Enabled={weatherOptions.Value.Enabled}, " +
+            $"Provider={weatherOptions.Value.Provider}, " +
+            $"Status={result.Status}");
+
         if (result.Status == WeatherLookupStatus.Unavailable)
+        {
+            if (weatherOptions.Value.IsOpenMeteo)
+                System.Console.WriteLine(
+                    $"WEATHER_DIAG Reason={result.FailureReason}");
+
             return Unavailable();
+        }
 
         return Ok(new
         {
