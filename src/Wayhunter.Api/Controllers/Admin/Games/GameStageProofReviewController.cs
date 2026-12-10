@@ -55,7 +55,12 @@ public sealed class GameStageProofReviewController(GetPendingGameStageProofsServ
     public async Task<IActionResult> Decide(Guid evidenceId, [FromBody] GameProofReviewRequest request,
         CancellationToken ct)
     {
-        if (!DevelopmentWritesEnabled) return ReviewUnavailable();
+        if (!DevelopmentWritesEnabled &&
+            !GamesServiceCollectionExtensions.IsProductionStageProofReviewEnabled(
+                configuration, environment))
+        {
+            return ReviewUnavailable();
+        }
         if (!TrustedIdentityAccessContract.TryResolveUserId(User, out var reviewerId)) return Unauthorized();
         if (request.Decision is not ("approve" or "reject")) return BadRequest(new { error = "Decision must be approve or reject." });
         var store = HttpContext.RequestServices.GetService<IGamePendingStageProofQueryStore>();

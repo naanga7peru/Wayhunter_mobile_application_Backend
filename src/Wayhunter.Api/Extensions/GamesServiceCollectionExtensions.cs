@@ -21,6 +21,19 @@ public static class GamesServiceCollectionExtensions
     private const string SqlAttemptWriterFlag =
         "Games:EnableSqlAttemptWriter";
 
+    // Shared production gate for stage proof decisions and SQL registration.
+    public static bool IsProductionStageProofReviewEnabled(
+        IConfiguration configuration, IHostEnvironment? environment) =>
+        environment?.IsProduction() == true &&
+        configuration.GetValue<bool>(SqlPersistenceFlag) &&
+        configuration.GetValue<bool>(SqlAttemptWriterFlag) &&
+        configuration.GetValue<bool>("Games:EnableProductionAttemptWriter") &&
+        configuration.GetValue<bool>("Games:EnableProductionProofSubmission") &&
+        configuration.GetValue<bool>("Games:EnableAdminReviewReads") &&
+        configuration.GetValue<bool>("Games:EnableProductionStageProofReview") &&
+        configuration.GetValue<bool>("AdminBrowserAuth:EnableGameReviewWrites") &&
+        configuration.GetValue<bool>("Identity:EnableSharedAuthentication");
+
     // Shared gate for MVC actions and dependency registration. Production is
     // fail-closed unless explicitly opted in with durable SQL and shared auth.
     public static bool IsCreatorPictureUploadEnabled(
@@ -221,6 +234,20 @@ public static class GamesServiceCollectionExtensions
                     services.AddScoped<ISubmitGameStageProofStore,
                         SqlGameProofSubmissionRepository>();
                 }
+            }
+
+            // Explicitly opt in to authenticated SQL stage proof decisions.
+            if (IsProductionStageProofReviewEnabled(configuration, environment))
+            {
+                services.AddHttpContextAccessor();
+
+                services.RemoveAll<IGameStageProofDecisionAuthorizer>();
+                services.AddScoped<IGameStageProofDecisionAuthorizer,
+                    CurrentAdminGameProofDecisionAuthorizer>();
+
+                services.RemoveAll<IGameStageProofDecisionStore>();
+                services.AddScoped<IGameStageProofDecisionStore,
+                    SqlGameProofReviewRepository>();
             }
 
             // Development attempt writes retain the existing local opt-in.
