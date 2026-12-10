@@ -652,7 +652,8 @@ public static class AdminBrowserAuthentication
         ITrustedAdministratorRoleReader roles,
         TimeProvider clock,
         IConfiguration configuration,
-        AdminBrowserCatalog catalog)
+        AdminBrowserCatalog catalog,
+        Microsoft.Extensions.Hosting.IHostEnvironment hostEnvironment)
     {
         public Task<AuthorizedSessionIdentity?> AuthorizeAsync(string? token, CancellationToken ct) =>
             new AuthenticatedSessionAuthorizationService(runtime.Tokens, reader, clock).AuthorizeAsync(token, ct);
@@ -723,20 +724,69 @@ public static class AdminBrowserAuthentication
                 }
             }
 
-            var hazardEnabled = configuration.GetValue<bool>("AdminBrowserAuth:EnableHazardModerationWrites");
-            var hunterEnabled = configuration.GetValue<bool>("AdminBrowserAuth:EnableHunterReviewWrites");
-            if ((!hazardEnabled && !hunterEnabled) ||
-                !db.Database.IsSqlServer())
+            if (!db.Database.IsSqlServer())
                 return permissions;
 
             var connection = db.Database.GetDbConnection();
 
-            if (!string.Equals(connection.DataSource,
+            var localDatabase =
+                string.Equals(
+                    connection.DataSource,
                     @"(localdb)\MSSQLLocalDB",
-                    StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(connection.Database,
+                    StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(
+                    connection.Database,
                     "Wayhunter_E2E_FlutterBackend",
-                    StringComparison.OrdinalIgnoreCase))
+                    StringComparison.OrdinalIgnoreCase);
+
+            var configuredDatabase = configuration[
+                "AdminHunterProductionProvisioning:DatabaseName"];
+
+            var configuredAdminId = configuration[
+                "AdminHunterProductionProvisioning:AuthorizedAdminUserId"];
+
+            var productionHunterEnabled =
+                string.Equals(
+                    hostEnvironment.EnvironmentName,
+                    "Production",
+                    StringComparison.OrdinalIgnoreCase) &&
+
+                configuration.GetValue<bool>(
+                    "AdminHunterProductionProvisioning:Enabled") &&
+
+                configuration.GetValue<bool>(
+                    "AdminHunterProductionProvisioning:EnableModerationWrites") &&
+
+                !string.IsNullOrWhiteSpace(configuredDatabase) &&
+
+                string.Equals(
+                    connection.Database,
+                    configuredDatabase,
+                    StringComparison.OrdinalIgnoreCase) &&
+
+                Guid.TryParseExact(
+                    configuredAdminId,
+                    "D",
+                    out var authorizedAdminId) &&
+
+                authorizedAdminId != Guid.Empty &&
+
+                string.Equals(
+                    userId,
+                    authorizedAdminId.ToString("D"),
+                    StringComparison.OrdinalIgnoreCase);
+
+            var hazardEnabled =
+                localDatabase &&
+                configuration.GetValue<bool>(
+                    "AdminBrowserAuth:EnableHazardModerationWrites");
+
+            var hunterEnabled =
+                (localDatabase || productionHunterEnabled) &&
+                configuration.GetValue<bool>(
+                    "AdminBrowserAuth:EnableHunterReviewWrites");
+
+            if (!hazardEnabled && !hunterEnabled)
                 return permissions;
 
             var now = clock.GetUtcNow();
