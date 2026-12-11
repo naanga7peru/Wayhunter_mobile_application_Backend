@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -16,8 +16,37 @@ public sealed class WeatherForecastService(
 {
     private readonly BoundedWeatherCache<IReadOnlyList<WeatherForecastPoint>> _cache = new(256);
 
+    private readonly SemaphoreSlim[] _lookupGates =
+        Enumerable.Range(0, 32)
+            .Select(_ => new SemaphoreSlim(1, 1))
+            .ToArray();
+
     public async Task<WeatherForecastLookup?> GetAsync(
-        double latitude, double longitude, CancellationToken cancellationToken)
+        double latitude, double longitude,
+        CancellationToken cancellationToken)
+    {
+        WeatherCacheService.ValidateCoordinates(latitude, longitude);
+
+        var index = ((latitude, longitude).GetHashCode()
+            & int.MaxValue) % _lookupGates.Length;
+
+        var gate = _lookupGates[index];
+        await gate.WaitAsync(cancellationToken);
+
+        try
+        {
+            return await GetCoreAsync(
+                latitude, longitude, cancellationToken);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<WeatherForecastLookup?> GetCoreAsync(
+        double latitude, double longitude,
+        CancellationToken cancellationToken)
     {
         WeatherCacheService.ValidateCoordinates(latitude, longitude);
         cancellationToken.ThrowIfCancellationRequested();

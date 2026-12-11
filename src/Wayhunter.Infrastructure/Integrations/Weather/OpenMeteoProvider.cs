@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Net.Http;
 using System.Text.Json;
@@ -17,6 +17,65 @@ public sealed class OpenMeteoProvider :
 
     private readonly HttpClient _httpClient;
     private readonly WeatherProviderOptions _options;
+
+    private readonly SemaphoreSlim _requestGate = new(1, 1);
+    private DateTimeOffset _retryAtUtc = DateTimeOffset.MinValue;
+
+    private async Task<HttpResponseMessage> GetWeatherResponseAsync(
+        string url,
+        CancellationToken cancellationToken)
+    {
+        await _requestGate.WaitAsync(cancellationToken);
+
+        try
+        {
+            if (DateTimeOffset.UtcNow < _retryAtUtc)
+            {
+                return new HttpResponseMessage(
+                    (System.Net.HttpStatusCode)429)
+                {
+                    ReasonPhrase = "Open-Meteo cooldown active"
+                };
+            }
+
+            var response = await _httpClient.GetAsync(
+                url,
+                HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken);
+
+            if ((int)response.StatusCode == 429)
+            {
+                var now = DateTimeOffset.UtcNow;
+                var retryAfter = response.Headers.RetryAfter;
+
+                if (retryAfter?.Delta is { } delta &&
+                    delta > TimeSpan.Zero)
+                {
+                    _retryAtUtc =
+                        delta <= DateTimeOffset.MaxValue - now
+                            ? now.Add(delta)
+                            : DateTimeOffset.MaxValue;
+                }
+                else if (retryAfter?.Date is { } date && date > now)
+                {
+                    _retryAtUtc = date;
+                }
+                else
+                {
+                    _retryAtUtc = now.AddMinutes(5);
+                }
+
+                Console.WriteLine(
+                    $"WEATHER_RATE_LIMIT RetryAfterUtc={_retryAtUtc:O}");
+            }
+
+            return response;
+        }
+        finally
+        {
+            _requestGate.Release();
+        }
+    }
 
     public OpenMeteoProvider(
         HttpClient httpClient,
@@ -66,10 +125,8 @@ public sealed class OpenMeteoProvider :
 
         try
         {
-            using var response = await _httpClient.GetAsync(
-                url,
-                HttpCompletionOption.ResponseHeadersRead,
-                timeout.Token);
+            using var response = await GetWeatherResponseAsync(
+                url, timeout.Token);
 
             if (!response.IsSuccessStatusCode)
             {
@@ -223,10 +280,8 @@ public sealed class OpenMeteoProvider :
 
         try
         {
-            using var response = await _httpClient.GetAsync(
-                url,
-                HttpCompletionOption.ResponseHeadersRead,
-                timeout.Token);
+            using var response = await GetWeatherResponseAsync(
+                url, timeout.Token);
 
             if (!response.IsSuccessStatusCode)
                 return null;

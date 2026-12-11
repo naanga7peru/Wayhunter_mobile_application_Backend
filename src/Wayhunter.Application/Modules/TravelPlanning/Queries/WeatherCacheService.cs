@@ -1,5 +1,6 @@
 
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Wayhunter.Application.Modules.TravelPlanning.Interfaces;
@@ -48,10 +49,39 @@ public sealed class WeatherCacheService
         _clock = clock ?? TimeProvider.System;
     }
 
+    private readonly SemaphoreSlim[] _lookupGates =
+        Enumerable.Range(0, 32)
+            .Select(_ => new SemaphoreSlim(1, 1))
+            .ToArray();
+
     public async Task<WeatherLookupResult> GetAsync(
         double latitude,
         double longitude,
         CancellationToken cancellationToken = default)
+    {
+        ValidateCoordinates(latitude, longitude);
+
+        var index = ((latitude, longitude).GetHashCode()
+            & int.MaxValue) % _lookupGates.Length;
+
+        var gate = _lookupGates[index];
+        await gate.WaitAsync(cancellationToken);
+
+        try
+        {
+            return await GetCoreAsync(
+                latitude, longitude, cancellationToken);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task<WeatherLookupResult> GetCoreAsync(
+        double latitude,
+        double longitude,
+        CancellationToken cancellationToken)
     {
         ValidateCoordinates(latitude, longitude);
 
